@@ -79,7 +79,8 @@ class TelegramController:
             return
         if low == "/status":
             status = "⏸ Пауза" if self.bot.paused else "✅ Активен"
-            await self.send(f"{status}\nОткрыто бумажных позиций: {len(self.bot.executor.paper_positions)}", keyboard=True)
+            bal_line = f"Бумажный баланс: {self.bot.executor.paper_balance:.2f}" if config.PAPER_TRADING else "Режим: REAL (баланс по бирже)"
+            await self.send(f"{status}\n{bal_line}\nОткрыто бумажных позиций: {len(self.bot.executor.paper_positions)}", keyboard=True)
             return
         if low == "/positions":
             if not self.bot.executor.paper_positions:
@@ -119,6 +120,7 @@ class TelegramController:
             losses = stats.get("losses", 0)
             health = self.bot.storage.get_health()
             hb = f"{health['age_sec']:.1f}s" if health.get("age_sec") is not None else "n/a"
+            bal_line = f"Бумажный баланс: {self.bot.executor.paper_balance:.2f}" if config.PAPER_TRADING else "Режим: REAL"
             msg = (
                 "📊 Статистика\n"
                 f"Сигналы: принято {sigs.get('accepted',0)}, отказано {sigs.get('rejected',0)}\n"
@@ -126,6 +128,7 @@ class TelegramController:
                 f"Результаты: {trades}\n"
                 f"Средний PnL: {avg:.2f}%\n"
                 f"Открыто позиций: {open_cnt}\n"
+                f"{bal_line}\n"
                 f"Heartbeat: {hb}"
             )
             await self.send(msg)
@@ -296,24 +299,32 @@ class ExecutionEngine:
         self.storage = storage
         self.paper_positions = {} 
         self.chart_base = "https://www.bybit.com/trade/usdt/"
+        self.paper_balance = config.PAPER_START_BALANCE
+        self.locked_margin = 0.0  # сколько забронировано под открытые бумажные позиции
 
     def build_chart_link(self, symbol):
         base = symbol.split('/')[0].replace('.', '')
         return f"{self.chart_base}{base.lower()}usdt"
 
     async def execute_trade(self, symbol, plan, current_price):
+        # бумагa
         if config.PAPER_TRADING:
             if len(self.paper_positions) >= config.MAX_OPEN_POSITIONS:
                 if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Max Paper positions reached{Style.RESET_ALL}")
                 return False
+            if (self.paper_balance - self.locked_margin) < config.DEPOSIT_PER_TRADE:
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Недостаточно бумажного баланса для сделки{Style.RESET_ALL}")
+                return False
             
+            self.locked_margin += config.DEPOSIT_PER_TRADE
             self.paper_positions[symbol] = {
                 'entry': current_price,
                 'tp': plan['take_profit'],
                 'sl': plan['stop_loss'],
                 'start_time': time.time(),
                 'symbol': symbol,
-                'peak': current_price  # для трейлинга
+                'peak': current_price,  # для трейлинга
+                'stake': config.DEPOSIT_PER_TRADE
             }
             
             if config.CONSOLE_LOG:
@@ -342,6 +353,19 @@ class ExecutionEngine:
             await self.notifier.send_alert(msg)
             return True
         else:
+            # реал: проверяем баланс USDT
+            try:
+                bal = await self.exchange.fetch_balance()
+                free_usdt = bal.get('USDT', {}).get('free', 0)
+                if free_usdt < config.DEPOSIT_PER_TRADE:
+                    if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Недостаточно USDT для сделки (free {free_usdt}){Style.RESET_ALL}")
+                    return False
+            except Exception as e:
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Не удалось получить баланс: {e}{Style.RESET_ALL}")
+                return False
+            # Реальная торговля пока не реализована
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ Реальная торговля не активна в коде (stub){Style.RESET_ALL}")
             return False
 
     async def _finalize_position(self, symbol, current_price, result, reason_tag):
@@ -349,15 +373,21 @@ class ExecutionEngine:
         if not pos: return
 
         pnl_percent = ((current_price - pos['entry']) / pos['entry']) * 100
+        stake = pos.get('stake', 0)
+        pnl_amount = stake * (pnl_percent / 100)
+        # вернуть залог + прибыль/убыток
+        self.locked_margin = max(0.0, self.locked_margin - stake)
+        self.paper_balance += stake + pnl_amount
         duration = int(time.time() - pos['start_time'])
 
         if config.CONSOLE_LOG:
             color = Fore.GREEN if "WIN" in result else Fore.RED
-            print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s){Style.RESET_ALL}")
+            print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s) | Баланс: {self.paper_balance:.2f}{Style.RESET_ALL}")
 
         msg = (
             f"<b>{result} CLOSED: {symbol.split(':')[0]}</b>\n"
             f"💵 PnL: <b>{pnl_percent:.2f}%</b>\n"
+            f"💰 Баланс: {self.paper_balance:.2f}\n"
             f"⏱ Duration: {duration}s\n"
             f"🚪 Exit: {current_price}"
         )

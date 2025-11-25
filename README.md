@@ -8,6 +8,7 @@
 - Telegram управление: /start /stop /status /positions /close /close_all /stats
 - Хранение сигналов/сделок/логов в SQLite (`bot_storage.sqlite`)
 - REST-only (ccxt), без платного websocket
+- Бумажный баланс задаётся в config (`PAPER_START_BALANCE`), учитывается при открытии/закрытии; в real-режиме проверяется свободный USDT на бирже перед сделкой (сама реал-торговля пока заглушка)
 
 ## Установка
 ```bash

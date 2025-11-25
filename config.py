@@ -86,3 +86,4 @@ COOLDOWN_SECONDS = 0        # Внутри цикла анализов (анти
 SUPPLY_FILE = "supply_data.json"
 IGNORE_LIST = ['USDC/USDT:USDT'] # Минимальный игнор лист
 DB_FILE = "bot_storage.sqlite"   # Хранилище сигналов/сделок/логов
+PAPER_START_BALANCE = 100.0      # стартовый бумажный депозит (имитация баланса USDT)
