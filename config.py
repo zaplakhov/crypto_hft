@@ -68,3 +68,4 @@ COOLDOWN_MINUTES = 60
 COOLDOWN_SECONDS = 0        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
 SUPPLY_FILE = "supply_data.json"
 IGNORE_LIST = ['USDC/USDT:USDT'] # Минимальный игнор лист
+DB_FILE = "bot_storage.sqlite"   # Хранилище сигналов/сделок/логов

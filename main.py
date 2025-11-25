@@ -5,11 +5,11 @@ import ccxt.async_support as ccxt
 import pandas as pd
 import numpy as np
 import time
-import csv
 import json
 import config
 from datetime import datetime
 from colorama import Fore, Style, init
+from storage import Storage
 
 init(autoreset=True)
 
@@ -27,6 +27,118 @@ class TelegramNotifier:
             async with aiohttp.ClientSession() as session:
                 async with session.post(self.base_url, json=payload) as response: pass
         except Exception: pass
+
+
+class TelegramController:
+    """
+    Простейший контроллер через Telegram (long polling без сторонних библиотек).
+    Команды: /start /stop /status /positions /close <symbol> /close_all /help
+    """
+    def __init__(self, bot):
+        self.bot = bot
+        self.token = config.TG_BOT_TOKEN
+        self.chat_id = str(config.TG_CHAT_ID) if config.TG_CHAT_ID else None
+        self.base_url = f"https://api.telegram.org/bot{self.token}"
+        self.offset = None
+        self.session = None
+
+    async def send(self, text, keyboard=False):
+        if not self.token or not self.chat_id: return
+        payload = {
+            "chat_id": self.chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True
+        }
+        if keyboard:
+            payload["reply_markup"] = {
+                "keyboard": [
+                    ["/start", "/stop"],
+                    ["/status", "/positions"],
+                    ["/close_all"],
+                ],
+                "resize_keyboard": True
+            }
+        try:
+            async with self.session.post(f"{self.base_url}/sendMessage", json=payload) as resp:
+                if resp.status != 200 and config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ TG send error: {resp.status}{Style.RESET_ALL}")
+        except Exception as e:
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ TG send exception: {e}{Style.RESET_ALL}")
+
+    async def handle_command(self, text: str):
+        low = text.lower().strip()
+        if low == "/start":
+            self.bot.resume()
+            await self.send("▶️ Сканер запущен", keyboard=True)
+            return
+        if low == "/stop":
+            self.bot.pause()
+            await self.send("⏸ Сканер остановлен", keyboard=True)
+            return
+        if low == "/status":
+            status = "⏸ Пауза" if self.bot.paused else "✅ Активен"
+            await self.send(f"{status}\nОткрыто бумажных позиций: {len(self.bot.executor.paper_positions)}", keyboard=True)
+            return
+        if low == "/positions":
+            if not self.bot.executor.paper_positions:
+                await self.send("Позиции отсутствуют")
+                return
+            lines = []
+            for sym, pos in self.bot.executor.paper_positions.items():
+                lines.append(f"{sym}: entry {pos['entry']} | SL {pos['sl']:.4f} | TP {pos['tp']:.4f}")
+            await self.send("📂 Открытые позиции:\n" + "\n".join(lines))
+            return
+        if low.startswith("/close_all"):
+            tickers = await self.bot.exchange.fetch_tickers()
+            await self.bot.executor.force_close_all(tickers, reason="tg_close_all")
+            await self.send("⚠️ Все позиции закрыты по команде")
+            return
+        if low.startswith("/close"):
+            parts = low.split()
+            if len(parts) < 2:
+                await self.send("Формат: /close SYMBOL (пример: /close btc/usdt:usdt)")
+                return
+            target = parts[1].upper()
+            tickers = await self.bot.exchange.fetch_tickers()
+            ok = await self.bot.executor.force_close_symbol(target, tickers, reason="tg_close_one")
+            await self.send("Закрытие запрошено" if ok else "Позиция не найдена или нет цены")
+            return
+        if low == "/help":
+            await self.send("Доступно: /start /stop /status /positions /close <symbol> /close_all")
+            return
+        await self.send("Неизвестная команда. /help", keyboard=True)
+
+    async def run(self):
+        if not self.token or not self.chat_id:
+            return
+        async with aiohttp.ClientSession() as session:
+            self.session = session
+            await self.send("🤖 Контроллер онлайн. Используйте /start /stop /status /positions /close /close_all", keyboard=True)
+            while True:
+                try:
+                    params = {"timeout": 20, "allowed_updates": ["message"]}
+                    if self.offset is not None:
+                        params["offset"] = self.offset
+                    async with session.get(f"{self.base_url}/getUpdates", params=params, timeout=25) as resp:
+                        if resp.status != 200:
+                            await asyncio.sleep(1)
+                            continue
+                        data = await resp.json()
+                        for upd in data.get("result", []):
+                            self.offset = upd["update_id"] + 1
+                            msg = upd.get("message") or {}
+                            if not msg: continue
+                            if self.chat_id and str(msg.get("chat", {}).get("id")) != str(self.chat_id): 
+                                continue
+                            text = msg.get("text")
+                            if not text: continue
+                            await self.handle_command(text)
+                except Exception as e:
+                    if config.CONSOLE_LOG:
+                        print(f"{Fore.YELLOW}⚠️ TG controller error: {e}{Style.RESET_ALL}")
+                await asyncio.sleep(1)
 
 # --- 2. TA ---
 class ManualTA:
@@ -156,9 +268,10 @@ class RiskManager:
 
 # --- 6. EXECUTION ---
 class ExecutionEngine:
-    def __init__(self, exchange, notifier):
+    def __init__(self, exchange, notifier, storage):
         self.exchange = exchange
         self.notifier = notifier
+        self.storage = storage
         self.paper_positions = {} 
         self.chart_base = "https://www.bybit.com/trade/usdt/"
 
@@ -182,6 +295,16 @@ class ExecutionEngine:
             
             if config.CONSOLE_LOG:
                 print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {current_price}{Style.RESET_ALL}")
+
+            self.storage.log_trade_open(
+                symbol=symbol,
+                side="buy",
+                entry=current_price,
+                sl=plan['stop_loss'],
+                tp=plan['take_profit'],
+                mode="paper",
+                reason="signal_accepted"
+            )
             
             pair_label = symbol.split(':')[0]
             chart_link = self.build_chart_link(symbol)
@@ -198,6 +321,38 @@ class ExecutionEngine:
         else:
             return False
 
+    async def _finalize_position(self, symbol, current_price, result, reason_tag):
+        pos = self.paper_positions.get(symbol)
+        if not pos: return
+
+        pnl_percent = ((current_price - pos['entry']) / pos['entry']) * 100
+        duration = int(time.time() - pos['start_time'])
+
+        if config.CONSOLE_LOG:
+            color = Fore.GREEN if "WIN" in result else Fore.RED
+            print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s){Style.RESET_ALL}")
+
+        msg = (
+            f"<b>{result} CLOSED: {symbol.split(':')[0]}</b>\n"
+            f"💵 PnL: <b>{pnl_percent:.2f}%</b>\n"
+            f"⏱ Duration: {duration}s\n"
+            f"🚪 Exit: {current_price}"
+        )
+        await self.notifier.send_alert(msg)
+
+        self.storage.log_trade_close(
+            symbol=symbol,
+            entry=pos['entry'],
+            exit_price=current_price,
+            pnl_pct=pnl_percent,
+            result=result,
+            duration_sec=duration,
+            mode="paper",
+            reason=reason_tag
+        )
+
+        del self.paper_positions[symbol]
+
     async def monitor_paper_positions(self, tickers):
         if not self.paper_positions: return
 
@@ -206,34 +361,24 @@ class ExecutionEngine:
             
             pos = self.paper_positions[symbol]
             current_price = tickers[symbol]['last']
-            result = None
-            pnl_percent = 0.0
             
             if current_price >= pos['tp']:
-                result = "✅ WIN (TP)"
-                pnl_percent = ((pos['tp'] - pos['entry']) / pos['entry']) * 100
+                await self._finalize_position(symbol, pos['tp'], "✅ WIN (TP)", "tp")
             elif current_price <= pos['sl']:
-                result = "❌ LOSS (SL)"
-                pnl_percent = ((pos['sl'] - pos['entry']) / pos['entry']) * 100
-            
-            if result:
-                duration = int(time.time() - pos['start_time'])
-                if config.CONSOLE_LOG:
-                    color = Fore.GREEN if "WIN" in result else Fore.RED
-                    print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s){Style.RESET_ALL}")
-                
-                msg = (
-                    f"<b>{result} CLOSED: {symbol.split(':')[0]}</b>\n"
-                    f"💵 PnL: <b>{pnl_percent:.2f}%</b>\n"
-                    f"⏱ Duration: {duration}s\n"
-                    f"🚪 Exit: {current_price}"
-                )
-                await self.notifier.send_alert(msg)
-                
-                with open(config.TRADES_FILE, 'a', newline='') as f:
-                    csv.writer(f).writerow([datetime.now().strftime("%H:%M:%S"), symbol, result, pos['entry'], current_price, f"{pnl_percent:.2f}%"])
-                
-                del self.paper_positions[symbol]
+                await self._finalize_position(symbol, pos['sl'], "❌ LOSS (SL)", "sl")
+
+    async def force_close_all(self, tickers, reason="manual_close_all"):
+        for symbol in list(self.paper_positions.keys()):
+            price = tickers.get(symbol, {}).get('last')
+            if price:
+                await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+
+    async def force_close_symbol(self, symbol, tickers, reason="manual_close"):
+        if symbol not in self.paper_positions: return False
+        price = tickers.get(symbol, {}).get('last')
+        if not price: return False
+        await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+        return True
 
 # --- 7. MAIN BOT ---
 class TradingBot:
@@ -256,13 +401,13 @@ class TradingBot:
         self.dynamic_blacklist = {} 
         self.last_alert_time = {}
         self.notifier = TelegramNotifier()
+        self.tg_controller = TelegramController(self)
         self.microstructure = MarketMicrostructure(self.exchange)
-        self.executor = ExecutionEngine(self.exchange, self.notifier)
+        self.storage = Storage(config.DB_FILE)
+        self.executor = ExecutionEngine(self.exchange, self.notifier, self.storage)
         self.supply_monitor = SupplyMonitor()
-        
-        if not os.path.exists(config.TRADES_FILE):
-            with open(config.TRADES_FILE, 'w', newline='') as f:
-                csv.writer(f).writerow(['Time', 'Symbol', 'Result', 'Entry', 'Exit', 'PnL'])
+        self.paused = False
+        self._last_pause_log = 0
 
     async def check_global_trend(self, symbol):
         if not config.CHECK_TREND: return True, 0
@@ -380,13 +525,36 @@ class TradingBot:
                     
                     if context:
                         if config.CONSOLE_LOG: print(f"{Fore.GREEN}   >>> ✅ Сигнал принят, готовим сделку{Style.RESET_ALL}")
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=context['price'],
+                            rsi=context['rsi'],
+                            ob_ratio=context['ob_ratio'],
+                            spread=context['spread'],
+                            vol_delta=vol_delta,
+                            price_jump=price_delta_percent,
+                            decision="accepted",
+                            reason="ok"
+                        )
                         success = await self.executor.execute_trade(symbol, context['plan'], context['price'])
                         if success:
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
                             self.last_alert_time[symbol] = current_ts
-                            with open(config.TRADES_FILE, 'a', newline='') as f:
-                                csv.writer(f).writerow([datetime.now().strftime("%H:%M:%S"), symbol, context['price'], f"{context['rsi']:.1f}", f"{context['ob_ratio']:.2f}"])
                     else:
+                        # spread здесь не всегда доступен (если отказ до расчёта стакана), логируем как 0
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=current_price,
+                            rsi=0,
+                            ob_ratio=0,
+                            spread=0,
+                            vol_delta=vol_delta,
+                            price_jump=price_delta_percent,
+                            decision="rejected",
+                            reason=reason
+                        )
                         if config.CONSOLE_LOG and "Penalty" not in reason:
                             print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
 
@@ -396,19 +564,35 @@ class TradingBot:
     async def run(self):
         print(f"\n{Fore.GREEN}🚀 Beast Bot v16.0 (Fix: Rolling Window Logic) Started...{Style.RESET_ALL}")
         await self.notifier.send_alert(f"🤖 <b>Bot v16.0</b>\nLogic: Fixed.")
+        self._tg_task = asyncio.create_task(self.tg_controller.run())
         
         while True:
             try:
                 tickers = await self.exchange.fetch_tickers()
                 await self.executor.monitor_paper_positions(tickers)
-                await self.detect_anomalies(tickers) # targets фильтруются внутри
+                if self.paused:
+                    now = time.time()
+                    if config.CONSOLE_LOG and (now - self._last_pause_log) > 10:
+                        print(f"{Fore.YELLOW}⏸ Пауза: анализ рынка остановлен (ожидаю команду /start){Style.RESET_ALL}")
+                        self._last_pause_log = now
+                else:
+                    await self.detect_anomalies(tickers) # targets фильтруются внутри
             except Exception as e:
                 if config.CONSOLE_LOG:
                     print(f"{Fore.RED}⚠️ Ошибка цикла: {e}{Style.RESET_ALL}")
+                self.storage.log_event("error", "main_loop", {"error": str(e)})
             await asyncio.sleep(config.POLL_INTERVAL)
 
     async def close(self):
+        if hasattr(self, "_tg_task"):
+            self._tg_task.cancel()
         await self.exchange.close()
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
 
 if __name__ == "__main__":
     bot = TradingBot()

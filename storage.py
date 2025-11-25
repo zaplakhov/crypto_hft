@@ -1,0 +1,105 @@
+import sqlite3
+import json
+from datetime import datetime
+from typing import Optional, Dict, Any
+
+
+def utc_now_iso() -> str:
+    return datetime.utcnow().isoformat()
+
+
+class Storage:
+    """
+    Легковесный слой хранения на SQLite:
+    - signals: все сработавшие триггеры и решение фильтров
+    - trades: открытие/закрытие сделок (paper/real)
+    - logs: технические события
+    """
+    def __init__(self, path: str):
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.execute("PRAGMA journal_mode=WAL;")
+        self.conn.execute("PRAGMA synchronous=NORMAL;")
+        self._init_schema()
+
+    def _init_schema(self):
+        self.conn.execute("""
+        CREATE TABLE IF NOT EXISTS signals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT,
+            symbol TEXT,
+            trigger TEXT,
+            price REAL,
+            rsi REAL,
+            ob_ratio REAL,
+            spread REAL,
+            vol_delta REAL,
+            price_jump REAL,
+            decision TEXT,
+            reason TEXT
+        )
+        """)
+        self.conn.execute("""
+        CREATE TABLE IF NOT EXISTS trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts_open TEXT,
+            ts_close TEXT,
+            symbol TEXT,
+            side TEXT,
+            entry REAL,
+            exit REAL,
+            sl REAL,
+            tp REAL,
+            pnl_pct REAL,
+            result TEXT,
+            duration_sec INTEGER,
+            mode TEXT,
+            reason TEXT
+        )
+        """)
+        self.conn.execute("""
+        CREATE TABLE IF NOT EXISTS logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT,
+            level TEXT,
+            message TEXT,
+            context TEXT
+        )
+        """)
+        self.conn.commit()
+
+    def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
+                   ob_ratio: float, spread: float, vol_delta: float,
+                   price_jump: float, decision: str, reason: str):
+        self.conn.execute(
+            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+        )
+        self.conn.commit()
+
+    def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
+                       tp: float, mode: str = "paper", reason: str = ""):
+        self.conn.execute(
+            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+        )
+        self.conn.commit()
+
+    def log_trade_close(self, symbol: str, entry: float, exit_price: float,
+                        pnl_pct: float, result: str, duration_sec: int,
+                        mode: str = "paper", reason: str = ""):
+        self.conn.execute(
+            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+        )
+        self.conn.commit()
+
+    def log_event(self, level: str, message: str, context: Optional[Dict[str, Any]] = None):
+        payload = json.dumps(context or {}, ensure_ascii=False)
+        self.conn.execute(
+            "INSERT INTO logs(ts, level, message, context) VALUES (?, ?, ?, ?)",
+            (utc_now_iso(), level, message, payload)
+        )
+        self.conn.commit()
