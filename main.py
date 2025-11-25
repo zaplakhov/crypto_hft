@@ -114,12 +114,19 @@ class TelegramController:
             trades = stats.get("trades", {})
             avg = stats.get("avg_pnl", 0.0)
             open_cnt = stats.get("open_positions", 0)
+            winrate = stats.get("winrate", 0.0)
+            wins = stats.get("wins", 0)
+            losses = stats.get("losses", 0)
+            health = self.bot.storage.get_health()
+            hb = f"{health['age_sec']:.1f}s" if health.get("age_sec") is not None else "n/a"
             msg = (
                 "📊 Статистика\n"
                 f"Сигналы: принято {sigs.get('accepted',0)}, отказано {sigs.get('rejected',0)}\n"
-                f"Сделки: {trades}\n"
+                f"Сделки: win {wins} / loss {losses} | winrate {winrate:.1f}%\n"
+                f"Результаты: {trades}\n"
                 f"Средний PnL: {avg:.2f}%\n"
-                f"Открыто позиций: {open_cnt}"
+                f"Открыто позиций: {open_cnt}\n"
+                f"Heartbeat: {hb}"
             )
             await self.send(msg)
             return
@@ -609,6 +616,8 @@ class TradingBot:
                         self._last_pause_log = now
                 else:
                     await self.detect_anomalies(tickers) # targets фильтруются внутри
+                # heartbeat для healthcheck
+                self.storage.heartbeat()
             except Exception as e:
                 if config.CONSOLE_LOG:
                     print(f"{Fore.RED}⚠️ Ошибка цикла: {e}{Style.RESET_ALL}")

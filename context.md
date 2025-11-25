@@ -1,172 +1,62 @@
 🦁 Beast Bot (Crypto HFT Scalper)
-Version: 13.3 (Matrix Edition)
+Version: 16.0 (REST Edition)
 
 Status: Active Development / Paper Trading Mode
 
 Exchange: Bybit (Unified Trading Account)
 
 📖 Описание
-Beast Bot — это высокочастотный (HFT) алгоритмический торговый робот для скальпинга на криптовалютных фьючерсах. Бот мониторит рынок в реальном времени, выявляет аномальные всплески объема (Volume Spikes) и принимает торговые решения на основе комплексного анализа рыночной микроструктуры и фундаментальных данных.
+Beast Bot — асинхронный скальпер для USDT-перпетуалов Bybit. Отслеживает всплески объёма/цены, фильтрует по микроструктуре и базовым индикаторам, открывает paper-сделки с управлением риском и уведомлениями в Telegram.
 
-Система работает по принципу "Снайпер": большую часть времени находится в режиме ожидания, фильтруя рыночный шум, и совершает сделку только при совпадении всех факторов "Идеального входа".
+🛠 Технологический стек
+- Python 3.10+, asyncio
+- ccxt (REST), aiohttp
+- pandas, numpy
+- SQLite для сигналов/сделок/логов
+- Telegram Bot API (управление и алерты)
 
-🛠 Технологический Стек
-Язык: Python 3.10+
+⚙️ Логика и защита
+- Скан USDT-пар каждые 2 секунды (REST `fetch_tickers`).
+- Триггеры: всплеск объёма (SPIKE_THRESHOLD_USDT) или скачок цены (PRICE_JUMP_PERCENT) при положительном проценте.
+- Фильтры (опционально включаются): тренд EMA200 1h, RSI лимит, спред, дисбаланс стакана, анти-pump, проверка инфляции (CG).
+- Риск: ATR-бейзed SL/TP, трейлинг-стоп (`TRAIL_AFTER_PCT`/`TRAIL_OFFSET_PCT`), тайм-аут позиции (`TIMEOUT_MINUTES`), кулдауны на символ.
 
-Ядро: asyncio (Асинхронная архитектура для минимальных задержек).
+🖥 Управление через Telegram
+- Команды: `/start`, `/stop`, `/status`, `/positions`, `/close <symbol>`, `/close_all`, `/stats`, `/help`.
+- Уведомления о входах/выходах, ссылки на график Bybit.
 
-Биржевой API: ccxt (Optimized Async Support).
-
-Анализ данных: pandas, numpy (Математические вычисления).
-
-Фундаментальный анализ: aiohttp (CoinGecko API).
-
-Уведомления: Telegram Bot API.
-
-Инфраструктура: Предназначен для запуска на VPS (Linux/Ubuntu) в режиме 24/7.
-
-⚙️ Функциональность и Механики
-1. Сканер Аномалий (Detection Engine)
-Бот сканирует все доступные USDT-пары на Bybit каждые 2 секунды.
-
-Volume Spike: Детектирует резкий вход денег (например, >$25,000 за 2 секунды).
-
-Price Action: Фильтрует монеты только с положительной динамикой (Long Only).
-
-2. Многоуровневая Система Защиты (The Shields)
-Перед входом в сделку монета проходит 5 кругов ада (фильтрации). Если хотя бы один фильтр говорит "НЕТ", сигнал отбрасывается.
-
-Trend King (Global Trend):
-
-Проверка тренда на старшем таймфрейме (1H).
-
-Цена должна быть выше EMA 200. (Защита от ловли "падающих ножей").
-
-Исключение: Если монета показывает сверх-импульс (>3% роста за сутки), проверка EMA пропускается (Catch the reversal).
-
-Order Book X-Ray (Анализ Стакана):
-
-Анализ лимитных ордеров (Bids vs Asks).
-
-Коэффициент дисбаланса (IMBALANCE_THRESHOLD) должен быть > 1.2 (Покупателей больше, чем продавцов).
-
-Защита от широкого спреда (Spread < 0.6%).
-
-Oscillator Filter (RSI):
-
-RSI (14) на 5-минутке должен быть ниже 75.
-
-Защита от покупки на "хаях" (перегретый рынок).
-
-Inflation Control (Token Unlocks):
-
-Запрос к CoinGecko API.
-
-Проверка изменения Circulating Supply. Если предложение выросло > 0.5% за 24 часа — БАН (риск разлока токенов и дампа).
-
-Pump/Dump Protection:
-
-Если монета уже выросла более чем на 15% за короткое время — вход блокируется (защита от FOMO).
-
-3. Управление Сделками (Execution & Risk)
-Smart Risk Management:
-
-Размер позиции фиксирован (в $).
-
-Stop Loss рассчитывается динамически через волатильность (ATR Multiplier).
-
-Take Profit выставляется с Risk/Reward Ratio 1:1.5.
-
-Paper Trading Engine:
-
-Встроенный симулятор торговли. Бот "помнит" свои входы, следит за реальной ценой и фиксирует виртуальную прибыль/убыток в CSV и Telegram.
-
-📂 Структура Проекта
-Plaintext
-
+📂 Структура проекта
 crypto_hft/
-├── main.py             # Основной движок (Logic & Execution)
-├── config.py           # Центр управления (Настройки стратегии и режимов)
-├── xray.py             # Скрипт-диагност (Ручная проверка одной монеты)
-├── .env                # Хранилище API ключей (Секретно!)
-├── requirements.txt    # Список библиотек
-├── supply_data.json    # Кэш данных об эмиссии токенов
-├── trades_testnet.csv  # Логи сделок (Testnet)
-└── trades_real.csv     # Логи сделок (Mainnet/Paper)
-🚀 Установка и Запуск
-1. Предварительные требования
-Python 3.10 или выше.
+├── main.py           — основной движок, сигнал/фильтры/исполнение
+├── config.py         — настройки (пороги, режимы, трейлинг/тайм-аут)
+├── storage.py        — SQLite (signals/trades/logs)
+├── xray.py           — ручной диагност одной монеты
+├── requirements.txt  — зависимости
+├── supply_data.json  — кеш инфляции токенов
+└── tests/            — базовые unit-тесты (TA и риск-менеджмент)
 
-Аккаунт на Bybit (Mainnet и/или Testnet).
+🚀 Установка и запуск
+1) Подготовка
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
 
-Telegram Bot (Token + Chat ID).
+2) Настройка (.env)
+   TG_BOT_TOKEN=...
+   TG_CHAT_ID=...
+   BYBIT_MAINNET_API_KEY=...
+   BYBIT_MAINNET_SECRET=...
+   # при TESTNET_MODE=True использовать тестовые ключи
 
-2. Установка
-Bash
+3) Конфигурация (config.py)
+   TESTNET_MODE=True/False
+   PAPER_TRADING=True (по умолчанию paper)
+   Настройте пороги: MIN_24H_VOLUME, SPIKE_THRESHOLD_USDT, PRICE_JUMP_PERCENT, TRAIL_AFTER_PCT, TIMEOUT_MINUTES и т.д.
 
-# Клонирование (если есть git) или создание папки
-mkdir crypto_hft
-cd crypto_hft
+4) Запуск
+   python main.py
 
-# Создание виртуального окружения
-python3 -m venv venv
-source venv/bin/activate  # Для Mac/Linux
-# venv\Scripts\activate   # Для Windows
-
-# Установка зависимостей
-pip install ccxt aiohttp pandas numpy colorama python-dotenv
-3. Настройка (.env)
-Создайте файл .env и добавьте свои ключи:
-
-Фрагмент кода
-
-TG_BOT_TOKEN=ваш_токен_телеграм
-TG_CHAT_ID=ваш_id
-
-BYBIT_MAINNET_API_KEY=боевой_ключ
-BYBIT_MAINNET_SECRET=боевой_секрет
-
-BYBIT_TESTNET_API_KEY=тестовый_ключ
-BYBIT_TESTNET_SECRET=тестовый_секрет
-4. Конфигурация (config.py)
-Управляйте поведением бота через переменные:
-
-TESTNET_MODE = True/False (Песочница или Реальный рынок).
-
-PAPER_TRADING = True (Симуляция торгов без денег).
-
-CONSOLE_LOG = True (Вывод подробной "Матрицы" в терминал).
-
-5. Запуск
-Bash
-
-python main.py
-📊 Режимы Логирования (Console)
-Stealth Mode (CONSOLE_LOG = False)
-
-В консоли отображается только одна строка с "пульсом" (время, количество пар).
-
-Идеально для VPS.
-
-Matrix Mode (CONSOLE_LOG = True)
-
-Отображает поток анализируемых монет.
-
-🔴 Noise (Red): Падение цены.
-
-⚫ Noise (Grey): Рост, но малый объем.
-
-🔵 DETECTED (Cyan): Найден всплеск объема! Запуск анализа.
-
-🟡 REJECTED (Yellow): Всплеск есть, но фильтры (RSI/Trend/OB) не пройдены.
-
-🟢 SIGNAL ACCEPTED (Green): Сделка открыта.
-
-⚠️ Disclaimer (Отказ от ответственности)
-Этот софт предоставляется "как есть". Алгоритмический трейдинг криптовалютами несет высокие риски потери капитала.
-
-Используйте PAPER_TRADING = True для тестов.
-
-Автор кода не несет ответственности за финансовые потери при использовании боевых ключей.
-
-Всегда проверяйте работу Token Unlock и новости перед запуском на реальных деньгах.
+ℹ️ Примечания
+- Работает только в режиме REST (ccxt.pro/websocket не используется).
+- Данные сигналов/сделок/логов — в SQLite `bot_storage.sqlite`.
+- Для продакшн используйте systemd + автоперезапуск, мониторьте `/stats` и логи.

@@ -30,30 +30,30 @@ CONSOLE_LOG = True          # True = Видеть матрицу в консол
 # (Эти числа применяются ВСЕГДА, и в тесте, и в бою)
 # ==========================================
 
-# 1. Чувствительность (Сюда смотрит бот в первую очередь)
-MIN_24H_VOLUME = 100000       # $50k (Брать даже неликвид)
-SPIKE_THRESHOLD_USDT = 5000  # $1k (Реагировать на любой чих)
-PRICE_JUMP_PERCENT = 0.2     # <--- НОВОЕ: Если цена скакнула на 0.2% за 2 сек - ЭТО СИГНАЛ
+# 1. Чувствительность (триггеры)
+MIN_24H_VOLUME = 1_000_000      # $1M: отсеиваем неликвид
+SPIKE_THRESHOLD_USDT = 10_000   # объём за 1 цикл
+PRICE_JUMP_PERCENT = 0.5        # скачок цены за цикл
 
-# 2. Стратегия (Кого пускать)
-CHECK_TREND = True          # ОТКЛЮЧЕНО: Игнорируем глобальный тренд
-CHECK_RSI = True            # ОТКЛЮЧЕНО: Покупаем даже на хаях
-CHECK_SPREAD = True          # ВКЛЮЧЕНО: Но спред разрешим большой
-CHECK_ORDERBOOK = True      # ОТКЛЮЧЕНО: Плевать на стены
-CHECK_PUMP = True           # ОТКЛЮЧЕНО: Ловим пампы
-CHECK_SUPPLY = False         # ОТКЛЮЧЕНО: Не смотрим инфляцию
+# 2. Стратегия (фильтры)
+CHECK_TREND = True
+CHECK_RSI = True
+CHECK_SPREAD = True
+CHECK_ORDERBOOK = True
+CHECK_PUMP = True
+CHECK_SUPPLY = False            # при желании включить CG
 
-# 3. Пороги (Для тех модулей, что остались True)
-RSI_LIMIT = 85               
-ATR_MULTIPLIER = 1.5         
-MAX_PUMP_PERCENT = 1000.0    # До +1000% роста
-MAX_SPREAD_PERCENT = 2.0     # До 2% спреда (много!)
+# 3. Пороги
+RSI_LIMIT = 75
+ATR_MULTIPLIER = 1.5
+MAX_PUMP_PERCENT = 30.0         # блокируем, если уже +30%
+MAX_SPREAD_PERCENT = 0.5        # спред не шире 0.5%
 MAX_SUPPLY_INFLATION = 100.0 
-ORDERBOOK_DEPTH = 20        
-IMBALANCE_THRESHOLD = 0.5    
-TRAIL_AFTER_PCT = 0.5        # % прибыли, после которого включается трейлинг (0 = выкл)
-TRAIL_OFFSET_PCT = 0.25      # отступ трейла от максимума в % (пример: 0.25% ниже пика)
-TIMEOUT_MINUTES = 20         # закрывать позицию по времени, если 0 - не закрывать
+ORDERBOOK_DEPTH = 20
+IMBALANCE_THRESHOLD = 1.2       # стакан должен быть на стороне бидов
+TRAIL_AFTER_PCT = 0.5           # % прибыли, после которого включается трейлинг (0 = выкл)
+TRAIL_OFFSET_PCT = 0.25         # отступ трейла от максимума в %
+TIMEOUT_MINUTES = 15            # закрывать позицию по времени, если 0 - не закрывать
 
 # ==========================================
 # 🔑 КЛЮЧИ (НЕ ТРОГАТЬ)

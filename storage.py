@@ -65,6 +65,12 @@ class Storage:
             context TEXT
         )
         """)
+        self.conn.execute("""
+        CREATE TABLE IF NOT EXISTS health (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            ts TEXT
+        )
+        """)
         self.conn.commit()
 
     def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
@@ -104,6 +110,23 @@ class Storage:
         )
         self.conn.commit()
 
+    def heartbeat(self):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO health(id, ts) VALUES (1, ?)",
+            (utc_now_iso(),)
+        )
+        self.conn.commit()
+
+    def get_health(self):
+        cur = self.conn.cursor()
+        cur.execute("SELECT ts FROM health WHERE id = 1")
+        row = cur.fetchone()
+        if not row:
+            return {"ok": False, "age_sec": None}
+        ts = datetime.fromisoformat(row[0])
+        age = (datetime.utcnow() - ts).total_seconds()
+        return {"ok": age < 60, "age_sec": age}
+
     def get_stats(self):
         cur = self.conn.cursor()
         stats = {}
@@ -117,4 +140,13 @@ class Storage:
         cur.execute("SELECT COUNT(*) FROM trades WHERE ts_close IS NULL")
         open_cnt = cur.fetchone()[0]
         stats['open_positions'] = open_cnt
+        # win/loss
+        cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '✅%'")
+        wins = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '❌%'")
+        losses = cur.fetchone()[0]
+        total = wins + losses
+        stats['wins'] = wins
+        stats['losses'] = losses
+        stats['winrate'] = (wins / total * 100) if total else 0.0
         return stats
