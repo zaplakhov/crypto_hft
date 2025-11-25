@@ -1,0 +1,5 @@
+ccxt
+aiohttp
+pandas
+colorama
+python-dotenv
