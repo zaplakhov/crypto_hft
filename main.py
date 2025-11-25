@@ -55,7 +55,7 @@ class TelegramController:
                 "keyboard": [
                     ["/start", "/stop"],
                     ["/status", "/positions"],
-                    ["/close_all"],
+                    ["/close_all", "/stats"],
                 ],
                 "resize_keyboard": True
             }
@@ -106,7 +106,22 @@ class TelegramController:
             await self.send("Закрытие запрошено" if ok else "Позиция не найдена или нет цены")
             return
         if low == "/help":
-            await self.send("Доступно: /start /stop /status /positions /close <symbol> /close_all")
+            await self.send("Доступно: /start /stop /status /positions /close <symbol> /close_all /stats")
+            return
+        if low == "/stats":
+            stats = self.bot.storage.get_stats()
+            sigs = stats.get("signals", {})
+            trades = stats.get("trades", {})
+            avg = stats.get("avg_pnl", 0.0)
+            open_cnt = stats.get("open_positions", 0)
+            msg = (
+                "📊 Статистика\n"
+                f"Сигналы: принято {sigs.get('accepted',0)}, отказано {sigs.get('rejected',0)}\n"
+                f"Сделки: {trades}\n"
+                f"Средний PnL: {avg:.2f}%\n"
+                f"Открыто позиций: {open_cnt}"
+            )
+            await self.send(msg)
             return
         await self.send("Неизвестная команда. /help", keyboard=True)
 
@@ -290,7 +305,8 @@ class ExecutionEngine:
                 'tp': plan['take_profit'],
                 'sl': plan['stop_loss'],
                 'start_time': time.time(),
-                'symbol': symbol
+                'symbol': symbol,
+                'peak': current_price  # для трейлинга
             }
             
             if config.CONSOLE_LOG:
@@ -361,11 +377,27 @@ class ExecutionEngine:
             
             pos = self.paper_positions[symbol]
             current_price = tickers[symbol]['last']
-            
+            now = time.time()
+
+            # трейлинг: обновляем пик и подтягиваем SL вверх, если достигнут порог профита
+            if config.TRAIL_AFTER_PCT > 0:
+                pos['peak'] = max(pos.get('peak', pos['entry']), current_price)
+                peak_profit = ((pos['peak'] - pos['entry']) / pos['entry']) * 100
+                if peak_profit >= config.TRAIL_AFTER_PCT:
+                    trail_stop = pos['peak'] * (1 - config.TRAIL_OFFSET_PCT / 100)
+                    if trail_stop > pos['sl']:
+                        pos['sl'] = trail_stop
+
             if current_price >= pos['tp']:
                 await self._finalize_position(symbol, pos['tp'], "✅ WIN (TP)", "tp")
             elif current_price <= pos['sl']:
                 await self._finalize_position(symbol, pos['sl'], "❌ LOSS (SL)", "sl")
+            else:
+                # тайм-аут
+                if config.TIMEOUT_MINUTES > 0:
+                    ttl = config.TIMEOUT_MINUTES * 60
+                    if (now - pos['start_time']) >= ttl:
+                        await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
 
     async def force_close_all(self, tickers, reason="manual_close_all"):
         for symbol in list(self.paper_positions.keys()):

@@ -103,3 +103,18 @@ class Storage:
             (utc_now_iso(), level, message, payload)
         )
         self.conn.commit()
+
+    def get_stats(self):
+        cur = self.conn.cursor()
+        stats = {}
+        cur.execute("SELECT decision, COUNT(*) FROM signals GROUP BY decision")
+        stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+        cur.execute("SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL GROUP BY result")
+        stats['trades'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+        cur.execute("SELECT AVG(pnl_pct) FROM trades WHERE pnl_pct IS NOT NULL")
+        avg = cur.fetchone()[0]
+        stats['avg_pnl'] = avg if avg is not None else 0.0
+        cur.execute("SELECT COUNT(*) FROM trades WHERE ts_close IS NULL")
+        open_cnt = cur.fetchone()[0]
+        stats['open_positions'] = open_cnt
+        return stats

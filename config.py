@@ -1,6 +1,20 @@
 import os
-from dotenv import load_dotenv
-from colorama import Fore, Style
+try:
+    from dotenv import load_dotenv
+except Exception:
+    # dotenv опционален для тестов/CI
+    def load_dotenv(*args, **kwargs):
+        return None
+try:
+    from colorama import Fore, Style
+except Exception:  # pragma: no cover
+    class Dummy:
+        RED = YELLOW = GREEN = LIGHTBLACK_EX = BLACK = MAGENTA = ""
+    class DummyStyle:
+        RESET_ALL = ""
+        BRIGHT = ""
+    Fore = Dummy()
+    Style = DummyStyle()
 
 load_dotenv()
 
@@ -37,6 +51,9 @@ MAX_SPREAD_PERCENT = 2.0     # До 2% спреда (много!)
 MAX_SUPPLY_INFLATION = 100.0 
 ORDERBOOK_DEPTH = 20        
 IMBALANCE_THRESHOLD = 0.5    
+TRAIL_AFTER_PCT = 0.5        # % прибыли, после которого включается трейлинг (0 = выкл)
+TRAIL_OFFSET_PCT = 0.25      # отступ трейла от максимума в % (пример: 0.25% ниже пика)
+TIMEOUT_MINUTES = 20         # закрывать позицию по времени, если 0 - не закрывать
 
 # ==========================================
 # 🔑 КЛЮЧИ (НЕ ТРОГАТЬ)
