@@ -11,7 +11,11 @@ from datetime import datetime
 from colorama import Fore, Style, init
 from storage import Storage
 
-init(autoreset=True)
+# Force ANSI colors even when stdout is not a TTY (e.g., systemd journal) if env is set
+if os.getenv("COLORAMA_FORCE_COLOR"):
+    init(autoreset=True, strip=False, convert=False)
+else:
+    init(autoreset=True)
 
 # --- 1. NOTIFIER ---
 class TelegramNotifier:
