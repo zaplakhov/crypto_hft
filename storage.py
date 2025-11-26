@@ -110,6 +110,12 @@ class Storage:
         )
         self.conn.commit()
 
+    def reset_stats(self):
+        """Очистить историю сигналов и сделок."""
+        self.conn.execute("DELETE FROM trades")
+        self.conn.execute("DELETE FROM signals")
+        self.conn.commit()
+
     def heartbeat(self):
         self.conn.execute(
             "INSERT OR REPLACE INTO health(id, ts) VALUES (1, ?)",

@@ -578,6 +578,10 @@ class TradingBot:
         self.tg_controller = TelegramController(self)
         self.microstructure = MarketMicrostructure(self.exchange)
         self.storage = Storage(config.DB_FILE)
+        if getattr(config, "RESET_STATS_ON_START", False):
+            self.storage.reset_stats()
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}ℹ️ Статистика сигналов/сделок обнулена при старте{Style.RESET_ALL}")
         self.executor = ExecutionEngine(self.exchange, self.notifier, self.storage)
         self.supply_monitor = SupplyMonitor()
         self.paused = False
