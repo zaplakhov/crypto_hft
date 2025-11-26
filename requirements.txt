@@ -3,3 +3,4 @@ aiohttp
 pandas
 colorama
 python-dotenv
+psycopg[binary]

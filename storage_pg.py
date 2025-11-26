@@ -1,0 +1,161 @@
+import json
+from datetime import datetime
+from typing import Optional, Dict, Any
+
+import psycopg
+
+
+def utc_now_iso() -> str:
+    return datetime.utcnow().isoformat()
+
+
+def build_conninfo(config):
+    if getattr(config, "PG_DSN", None):
+        return config.PG_DSN
+    return (
+        f"host={config.PG_HOST} port={config.PG_PORT} dbname={config.PG_DATABASE} "
+        f"user={config.PG_USER} password={config.PG_PASSWORD} sslmode={getattr(config, 'PG_SSLMODE', 'prefer')}"
+    )
+
+
+class PGStorage:
+    """
+    Простая синхронная реализация Storage для PostgreSQL.
+    Повторяет интерфейс Storage, чтобы мягко переключаться с SQLite.
+    """
+    def __init__(self, config):
+        self.conninfo = build_conninfo(config)
+        self.conn = psycopg.connect(self.conninfo, autocommit=True)
+        self._init_schema()
+
+    def _init_schema(self):
+        with self.conn.cursor() as cur:
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS signals (
+                id SERIAL PRIMARY KEY,
+                ts TIMESTAMPTZ,
+                symbol TEXT,
+                trigger TEXT,
+                price DOUBLE PRECISION,
+                rsi DOUBLE PRECISION,
+                ob_ratio DOUBLE PRECISION,
+                spread DOUBLE PRECISION,
+                vol_delta DOUBLE PRECISION,
+                price_jump DOUBLE PRECISION,
+                decision TEXT,
+                reason TEXT
+            )""")
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id SERIAL PRIMARY KEY,
+                ts_open TIMESTAMPTZ,
+                ts_close TIMESTAMPTZ,
+                symbol TEXT,
+                side TEXT,
+                entry DOUBLE PRECISION,
+                exit DOUBLE PRECISION,
+                sl DOUBLE PRECISION,
+                tp DOUBLE PRECISION,
+                pnl_pct DOUBLE PRECISION,
+                result TEXT,
+                duration_sec INTEGER,
+                mode TEXT,
+                reason TEXT
+            )""")
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS logs (
+                id SERIAL PRIMARY KEY,
+                ts TIMESTAMPTZ,
+                level TEXT,
+                message TEXT,
+                context JSONB
+            )""")
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS health (
+                id INTEGER PRIMARY KEY,
+                ts TIMESTAMPTZ
+            )""")
+
+    def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
+                   ob_ratio: float, spread: float, vol_delta: float,
+                   price_jump: float, decision: str, reason: str):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+            )
+
+    def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
+                       tp: float, mode: str = "paper", reason: str = ""):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+            )
+
+    def log_trade_close(self, symbol: str, entry: float, exit_price: float,
+                        pnl_pct: float, result: str, duration_sec: int,
+                        mode: str = "paper", reason: str = ""):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+            )
+
+    def log_event(self, level: str, message: str, context: Optional[Dict[str, Any]] = None):
+        payload = json.dumps(context or {}, ensure_ascii=False)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO logs(ts, level, message, context) VALUES (%s, %s, %s, %s)",
+                (utc_now_iso(), level, message, payload)
+            )
+
+    def heartbeat(self):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO health(id, ts) VALUES (1, %s) ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts",
+                (utc_now_iso(),)
+            )
+
+    def get_health(self):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT ts FROM health WHERE id = 1")
+            row = cur.fetchone()
+        if not row:
+            return {"ok": False, "age_sec": None}
+        ts = row[0]
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts)
+        age = (datetime.utcnow() - ts).total_seconds()
+        return {"ok": age < 60, "age_sec": age}
+
+    def get_stats(self):
+        stats = {}
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT decision, COUNT(*) FROM signals GROUP BY decision")
+            stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute("SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL GROUP BY result")
+            stats['trades'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute("SELECT AVG(pnl_pct) FROM trades WHERE pnl_pct IS NOT NULL")
+            row = cur.fetchone()
+            avg = row[0] if row else 0.0
+            stats['avg_pnl'] = avg if avg is not None else 0.0
+            cur.execute("SELECT COUNT(*) FROM trades WHERE ts_close IS NULL")
+            stats['open_positions'] = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '✅%'")
+            wins = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '❌%'")
+            losses = cur.fetchone()[0]
+            total = wins + losses
+            stats['wins'] = wins
+            stats['losses'] = losses
+            stats['winrate'] = (wins / total * 100) if total else 0.0
+        return stats
+
+    def reset_stats(self):
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM trades")
+            cur.execute("DELETE FROM signals")

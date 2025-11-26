@@ -10,6 +10,7 @@ import config
 from datetime import datetime
 from colorama import Fore, Style, init
 from storage import Storage
+from storage_pg import PGStorage
 import re
 
 # Force ANSI colors even when stdout is not a TTY (e.g., systemd journal) if env is set
@@ -577,7 +578,16 @@ class TradingBot:
         self.notifier = TelegramNotifier()
         self.tg_controller = TelegramController(self)
         self.microstructure = MarketMicrostructure(self.exchange)
-        self.storage = Storage(config.DB_FILE)
+        if getattr(config, "USE_POSTGRES", False):
+            try:
+                self.storage = PGStorage(config)
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.GREEN}ℹ️ Используется PostgreSQL storage{Style.RESET_ALL}")
+            except Exception as e:
+                print(f"{Fore.RED}❌ Не удалось подключиться к Postgres: {e}{Style.RESET_ALL}")
+                exit(1)
+        else:
+            self.storage = Storage(config.DB_FILE)
         if getattr(config, "RESET_STATS_ON_START", False):
             self.storage.reset_stats()
             if config.CONSOLE_LOG:
