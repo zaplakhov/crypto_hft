@@ -19,14 +19,14 @@ else:
     init(autoreset=True)
 
 # Timestamp every log line; keep the same ANSI color as the first argument (if any)
-ANSI_PREFIX_RE = re.compile(r'^((?:\x1b\\[[0-9;]*m)+)')
+ANSI_PREFIX_RE = re.compile(r'((?:\x1b\\[[0-9;]*m)+)')
 import builtins
 _builtin_print = builtins.print
 def ts_print(*args, **kwargs):
     timestamp = datetime.now().strftime("%b %d %H:%M:%S")
     prefix = f"[{timestamp}]"
     if args and isinstance(args[0], str):
-        m = ANSI_PREFIX_RE.match(args[0])
+        m = ANSI_PREFIX_RE.search(args[0])
         if m:
             color = m.group(1)
             prefix = f"{color}{prefix}{Style.RESET_ALL}"
