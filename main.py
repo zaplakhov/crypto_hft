@@ -107,9 +107,17 @@ class TelegramController:
                 await self.send("Позиции отсутствуют")
                 return
             lines = []
-            for sym, pos in self.bot.executor.paper_positions.items():
-                lines.append(f"{sym}: entry {pos['entry']} | SL {pos['sl']:.4f} | TP {pos['tp']:.4f}")
-            await self.send("📂 Открытые позиции:\n" + "\n".join(lines))
+            for idx, (sym, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
+                stake = pos.get('stake', config.DEPOSIT_PER_TRADE)
+                lines.append(
+                    f"{idx}. {sym} — на сумму ${stake:.2f}\n"
+                    f"   Entry: {pos['entry']}\n"
+                    f"   SL: {pos['sl']:.4f}\n"
+                    f"   TP: {pos['tp']:.4f}\n"
+                    f"   Закрыть: /close {sym.lower()}"
+                )
+            msg = "📂 Открытые позиции:\n" + "\n".join(lines)
+            await self.send(msg)
             return
         if low.startswith("/close_all"):
             tickers = await self.bot.exchange.fetch_tickers()
