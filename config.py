@@ -18,6 +18,10 @@ except Exception:  # pragma: no cover
 
 load_dotenv()
 
+# Удобный парсер булевых флагов из окружения
+def env_flag(name: str, default: bool = False) -> bool:
+    return str(os.getenv(name, str(default))).lower() in ("1", "true", "yes", "y", "on")
+
 # ==========================================
 # 🎚️ РЕЖИМЫ РАБОТЫ
 # ==========================================
@@ -95,8 +99,8 @@ RISK_PER_TRADE_PCT = 0.01        # целевой риск по стопу, до
 MAX_TOTAL_RISK_PCT = 0.1         # суммарный риск по всем позициям (10% equity)
 TAKER_FEE_RATE = 0.0006          # комиссия 0.06%
 SLIPPAGE_PCT = 0.02              # симуляция проскальзывания в %, каждая сторона
-RESET_STATS_ON_START = False     # очищать статистику сигналов/сделок при запуске
-USE_POSTGRES = False             # переключиться на PostgreSQL вместо SQLite
+RESET_STATS_ON_START = env_flag("RESET_STATS_ON_START", False)  # очищать статистику сигналов/сделок при запуске
+USE_POSTGRES = env_flag("USE_POSTGRES", False)                  # переключиться на PostgreSQL вместо SQLite
 PG_DSN = os.getenv("PG_DSN")     # опционально явный DSN: postgres://user:pass@host:port/db
 PG_HOST = os.getenv("PG_HOST", "localhost")
 PG_PORT = int(os.getenv("PG_PORT", "5432"))
