@@ -2,11 +2,18 @@ import argparse
 import glob
 import json
 import os
+import sys
 from dataclasses import dataclass
 from typing import List, Dict, Any
 
 import numpy as np
 import pandas as pd
+from pathlib import Path
+
+# allow imports from repo root
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import config
 from main import ExecutionEngine, ManualTA, RiskManager
