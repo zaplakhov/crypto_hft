@@ -110,13 +110,14 @@ class TelegramController:
             for idx, (sym, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
                 stake = pos.get('stake', config.DEPOSIT_PER_TRADE)
                 lines.append(
-                    f"{idx}. {sym} — на сумму ${stake:.2f}\n"
-                    f"   Entry: {pos['entry']}\n"
-                    f"   SL: {pos['sl']:.4f}\n"
-                    f"   TP: {pos['tp']:.4f}\n"
-                    f"   Закрыть: /close {sym.lower()}"
+                    f"<b>{idx}. {sym}</b>\n"
+                    f"   💵 Сумма: <b>${stake:.2f}</b>\n"
+                    f"   🎯 Entry: <code>{pos['entry']}</code>\n"
+                    f"   🛡 SL:    <code>{pos['sl']:.4f}</code>\n"
+                    f"   🏁 TP:    <code>{pos['tp']:.4f}</code>\n"
+                    f"   🚪 Закрыть: <code>/close {sym.lower()}</code>"
                 )
-            msg = "📂 Открытые позиции:\n" + "\n".join(lines)
+            msg = "📂 <b>Открытые позиции</b>\n\n" + "\n\n".join(lines)
             await self.send(msg)
             return
         if low.startswith("/close_all"):
