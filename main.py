@@ -332,10 +332,12 @@ class ExecutionEngine:
             if len(self.paper_positions) >= config.MAX_OPEN_POSITIONS:
                 if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Max Paper positions reached{Style.RESET_ALL}")
                 return False
-            if (self.paper_balance - self.locked_margin) < config.DEPOSIT_PER_TRADE:
+            if self.paper_balance < config.DEPOSIT_PER_TRADE:
                 if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Недостаточно бумажного баланса для сделки{Style.RESET_ALL}")
                 return False
             
+            # списываем доступный баланс и блокируем под позицию, как при реальной покупке/марже
+            self.paper_balance -= config.DEPOSIT_PER_TRADE
             self.locked_margin += config.DEPOSIT_PER_TRADE
             self.paper_positions[symbol] = {
                 'entry': current_price,
@@ -395,7 +397,7 @@ class ExecutionEngine:
         pnl_percent = ((current_price - pos['entry']) / pos['entry']) * 100
         stake = pos.get('stake', 0)
         pnl_amount = stake * (pnl_percent / 100)
-        # вернуть залог + прибыль/убыток
+        # вернуть залог (освободить) + вернуть его в баланс, учесть PnL отдельно
         self.locked_margin = max(0.0, self.locked_margin - stake)
         self.paper_balance += stake + pnl_amount
         duration = int(time.time() - pos['start_time'])
