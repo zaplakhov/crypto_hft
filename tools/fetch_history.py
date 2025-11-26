@@ -70,6 +70,18 @@ async def main():
 
     exchange = ccxt.bybit({"enableRateLimit": True, "options": {"defaultType": "swap"}})
     try:
+        markets = await exchange.load_markets()
+        available = set(markets.keys())
+        filtered = []
+        for s in symbols:
+            if s not in available:
+                print(f"Skip unknown symbol on Bybit: {s}")
+                continue
+            filtered.append(s)
+        symbols = filtered
+        if not symbols:
+            print("No valid symbols to fetch after filtering.")
+            return
         for symbol in symbols:
             print(f"Fetching {symbol} {args.timeframe} for last {args.days} days...")
             rows = await fetch_symbol(exchange, symbol, args.timeframe, since_ms, args.limit)
