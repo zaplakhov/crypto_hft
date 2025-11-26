@@ -1,14 +1,25 @@
 import asyncio
 import argparse
 import os
+import sys
+import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import ccxt.async_support as ccxt
 import pandas as pd
+
+# allow imports from repo root
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import config
 
 
 def parse_args():
     p = argparse.ArgumentParser(description="Fetch OHLCV history from Bybit (public) and save to CSV.")
-    p.add_argument("--symbols", type=str, required=True, help="Comma-separated symbols, e.g. BTC/USDT:USDT,ETH/USDT:USDT")
+    p.add_argument("--symbols", type=str, default="", help="Comma-separated symbols, e.g. BTC/USDT:USDT,ETH/USDT:USDT")
+    p.add_argument("--from-db", action="store_true", help="Extract unique symbols from DB (signals + trades)")
+    p.add_argument("--db", type=str, default=config.DB_FILE, help="Path to SQLite DB (for --from-db)")
     p.add_argument("--timeframe", type=str, default="5m", help="CCXT timeframe, default 5m")
     p.add_argument("--days", type=int, default=30, help="How many recent days to fetch")
     p.add_argument("--limit", type=int, default=1000, help="Max candles per request (CCXT limit)")
@@ -31,9 +42,28 @@ async def fetch_symbol(exchange, symbol, timeframe, since_ms, limit):
     return all_rows
 
 
+def symbols_from_db(db_path: str):
+    conn = sqlite3.connect(db_path)
+    symbols = set()
+    try:
+        for table in ["signals", "trades"]:
+            cur = conn.execute(f"SELECT DISTINCT symbol FROM {table}")
+            symbols.update([r[0] for r in cur.fetchall() if r[0]])
+    finally:
+        conn.close()
+    # фильтруем игнор-лист
+    ignore = set(getattr(config, "IGNORE_LIST", []))
+    return sorted([s for s in symbols if s not in ignore])
+
+
 async def main():
     args = parse_args()
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+    if args.from_db:
+        symbols = symbols_from_db(args.db)
+    if not symbols:
+        print("No symbols provided. Use --symbols or --from-db")
+        return
     os.makedirs(args.outdir, exist_ok=True)
 
     since_ms = int((datetime.now(timezone.utc) - timedelta(days=args.days)).timestamp() * 1000)
