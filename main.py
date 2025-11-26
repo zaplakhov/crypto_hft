@@ -19,7 +19,7 @@ else:
     init(autoreset=True)
 
 # Timestamp every log line; keep the same ANSI color as the first argument (if any)
-ANSI_PREFIX_RE = re.compile(r'((?:\x1b\\[[0-9;]*m)+)')
+ANSI_PREFIX_RE = re.compile(r'(\x1b\[[0-9;]*m)')
 import builtins
 _builtin_print = builtins.print
 def ts_print(*args, **kwargs):
