@@ -35,9 +35,9 @@ CONSOLE_LOG = True          # True = Видеть матрицу в консол
 # ==========================================
 
 # 1. Чувствительность (триггеры)
-MIN_24H_VOLUME = 1_000_000      # $1M: отсеиваем неликвид
-SPIKE_THRESHOLD_USDT = 10_000   # объём за 1 цикл
-PRICE_JUMP_PERCENT = 0.5        # скачок цены за цикл
+MIN_24H_VOLUME = 5_000_000      # $1M: отсеиваем неликвид
+SPIKE_THRESHOLD_USDT = 15_000   # объём за 1 цикл
+PRICE_JUMP_PERCENT = 0.6        # скачок цены за цикл
 
 # 2. Стратегия (фильтры)
 CHECK_TREND = True
@@ -48,18 +48,18 @@ CHECK_PUMP = True
 CHECK_SUPPLY = False            # при желании включить CG
 
 # 3. Пороги
-RSI_LIMIT = 75
-ATR_MULTIPLIER = 1.5
+RSI_LIMIT = 70
+ATR_MULTIPLIER = 2.5
 MAX_PUMP_PERCENT = 30.0         # блокируем, если уже +30%
 MAX_SPREAD_PERCENT = 0.5        # спред не шире 0.5%
 MAX_SUPPLY_INFLATION = 100.0 
 ORDERBOOK_DEPTH = 20
-IMBALANCE_THRESHOLD = 1.2       # стакан должен быть на стороне бидов
-TRAIL_AFTER_PCT = 0.5           # % прибыли, после которого включается трейлинг (0 = выкл)
-TRAIL_OFFSET_PCT = 0.25         # отступ трейла от максимума в %
-TIMEOUT_MINUTES = 15            # закрывать позицию по времени, если 0 - не закрывать
+IMBALANCE_THRESHOLD = 1.1       # стакан должен быть на стороне бидов
+TRAIL_AFTER_PCT = 1.5           # % прибыли, после которого включается трейлинг (0 = выкл)
+TRAIL_OFFSET_PCT = 0.5         # отступ трейла от максимума в %
+TIMEOUT_MINUTES = 45            # закрывать позицию по времени, если 0 - не закрывать
 BREAKEVEN_AFTER_PCT = 0.8       # при прибыли >= X% переносим SL в безубыток (0 = выкл)
-PARTIAL_TP_PCT = 1.2            # при прибыли >= X% забираем часть позиции (0 = выкл)
+PARTIAL_TP_PCT = 1.0            # при прибыли >= X% забираем часть позиции (0 = выкл)
 PARTIAL_TP_SIZE = 0.5           # доля позиции для частичной фиксации (0-1)
 
 # ==========================================
@@ -88,7 +88,7 @@ TIMEFRAME = '5m'
 TREND_TIMEFRAME = '1h'      
 LOOKBACK_CANDLES = 50       
 EMA_PERIOD = 200            
-COOLDOWN_MINUTES = 60       
+COOLDOWN_MINUTES = 120       
 COOLDOWN_SECONDS = 0        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
 SUPPLY_FILE = "supply_data.json"
 IGNORE_LIST = ['USDC/USDT:USDT'] # Минимальный игнор лист
