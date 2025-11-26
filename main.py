@@ -17,6 +17,13 @@ if os.getenv("COLORAMA_FORCE_COLOR"):
 else:
     init(autoreset=True)
 
+# Timestamp every log line for easier reading in console/journal
+import builtins
+def ts_print(*args, **kwargs):
+    prefix = datetime.now().strftime("%b %d %H:%M:%S")
+    builtins.print(f"[{prefix}]", *args, **kwargs)
+print = ts_print
+
 # --- 1. NOTIFIER ---
 class TelegramNotifier:
     def __init__(self):
