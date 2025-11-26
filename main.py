@@ -140,7 +140,17 @@ class TelegramController:
             await self.send("Доступно: /start /stop /status /positions /close <symbol> /close_all /stats")
             return
         if low == "/stats":
-            stats = self.bot.storage.get_stats()
+            try:
+                stats = self.bot.storage.get_stats()
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ TG stats error: {e}{Style.RESET_ALL}")
+                try:
+                    self.bot.storage.log_event("error", "tg_stats_failed", {"error": str(e)})
+                except Exception:
+                    pass
+                await self.send("Не удалось получить статистику: хранилище недоступно")
+                return
             sigs = stats.get("signals", {})
             trades = stats.get("trades", {})
             avg = stats.get("avg_pnl", 0.0)
