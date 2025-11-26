@@ -18,6 +18,9 @@ venv/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+data/
+report.json
+grid_report.json
 
 # OS files
 .DS_Store
