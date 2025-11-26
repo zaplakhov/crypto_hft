@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 import psycopg
@@ -7,7 +7,8 @@ from psycopg import OperationalError, InterfaceError
 
 
 def utc_now_iso() -> str:
-    return datetime.utcnow().isoformat()
+    # timezone-aware timestamp to avoid naive/aware subtraction issues
+    return datetime.now(timezone.utc).isoformat()
 
 
 def build_conninfo(config):
@@ -167,7 +168,11 @@ class PGStorage:
         ts = row[0]
         if isinstance(ts, str):
             ts = datetime.fromisoformat(ts)
-        age = (datetime.utcnow() - ts).total_seconds()
+        if ts.tzinfo:
+            now = datetime.now(ts.tzinfo)
+        else:
+            now = datetime.utcnow()
+        age = (now - ts).total_seconds()
         return {"ok": age < 60, "age_sec": age}
 
     def get_stats(self):
