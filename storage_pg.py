@@ -25,11 +25,32 @@ class PGStorage:
     """
     def __init__(self, config):
         self.conninfo = build_conninfo(config)
-        self.conn = psycopg.connect(self.conninfo, autocommit=True)
+        self.conn = None
+        self._connect()
         self._init_schema()
 
+    def _connect(self):
+        """(Re)open connection to Postgres."""
+        if self.conn:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+        self.conn = psycopg.connect(self.conninfo, autocommit=True)
+
+    def _cursor(self):
+        """
+        Get a fresh cursor, trying to reconnect once on failure.
+        Helps when the server drops idle connections.
+        """
+        try:
+            return self.conn.cursor()
+        except Exception:
+            self._connect()
+            return self.conn.cursor()
+
     def _init_schema(self):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute("""
             CREATE TABLE IF NOT EXISTS signals (
                 id SERIAL PRIMARY KEY,
@@ -79,7 +100,7 @@ class PGStorage:
     def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
                    ob_ratio: float, spread: float, vol_delta: float,
                    price_jump: float, decision: str, reason: str):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute(
                 """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -88,7 +109,7 @@ class PGStorage:
 
     def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
                        tp: float, mode: str = "paper", reason: str = ""):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute(
                 """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -98,7 +119,7 @@ class PGStorage:
     def log_trade_close(self, symbol: str, entry: float, exit_price: float,
                         pnl_pct: float, result: str, duration_sec: int,
                         mode: str = "paper", reason: str = ""):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute(
                 """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -107,21 +128,21 @@ class PGStorage:
 
     def log_event(self, level: str, message: str, context: Optional[Dict[str, Any]] = None):
         payload = json.dumps(context or {}, ensure_ascii=False)
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute(
                 "INSERT INTO logs(ts, level, message, context) VALUES (%s, %s, %s, %s)",
                 (utc_now_iso(), level, message, payload)
             )
 
     def heartbeat(self):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute(
                 "INSERT INTO health(id, ts) VALUES (1, %s) ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts",
                 (utc_now_iso(),)
             )
 
     def get_health(self):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute("SELECT ts FROM health WHERE id = 1")
             row = cur.fetchone()
         if not row:
@@ -134,7 +155,7 @@ class PGStorage:
 
     def get_stats(self):
         stats = {}
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute("SELECT decision, COUNT(*) FROM signals GROUP BY decision")
             stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
             cur.execute("SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL GROUP BY result")
@@ -156,6 +177,6 @@ class PGStorage:
         return stats
 
     def reset_stats(self):
-        with self.conn.cursor() as cur:
+        with self._cursor() as cur:
             cur.execute("DELETE FROM trades")
             cur.execute("DELETE FROM signals")
