@@ -1,0 +1,24 @@
+{
+  "BTC:USDT": {
+    "equity": 96.34622443652394,
+    "balance": 91.52891321469774,
+    "locked": 4.8173112218261975,
+    "open_positions": 1,
+    "trades": 440,
+    "wins": 3,
+    "losses": 13,
+    "winrate": 0.6818181818181818,
+    "max_drawdown_pct": 3.6537755634760605
+  },
+  "ETH:USDT": {
+    "equity": 96.21779293265983,
+    "balance": 91.40690328602685,
+    "locked": 4.810889646632992,
+    "open_positions": 1,
+    "trades": 456,
+    "wins": 3,
+    "losses": 6,
+    "winrate": 0.6578947368421052,
+    "max_drawdown_pct": 3.782207067340167
+  }
+}
