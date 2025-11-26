@@ -335,19 +335,45 @@ class ExecutionEngine:
         base = symbol.split('/')[0].replace('.', '')
         return f"{self.chart_base}{base.lower()}usdt"
 
+    def _calc_equity(self):
+        return self.paper_balance + self.locked_margin
+
     async def execute_trade(self, symbol, plan, current_price):
         # бумагa
         if config.PAPER_TRADING:
             if len(self.paper_positions) >= config.MAX_OPEN_POSITIONS:
                 if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Max Paper positions reached{Style.RESET_ALL}")
                 return False
-            if self.paper_balance < config.DEPOSIT_PER_TRADE:
-                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Недостаточно бумажного баланса для сделки{Style.RESET_ALL}")
+            equity = self._calc_equity()
+            free_cash = self.paper_balance
+            if equity <= 0 or free_cash <= 0:
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Баланс исчерпан{Style.RESET_ALL}")
+                return False
+            risk_fraction = (current_price - plan['stop_loss']) / current_price
+            if risk_fraction <= 0:
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Невалидный SL (ниже/равно входу){Style.RESET_ALL}")
+                return False
+            target_risk_value = equity * config.RISK_PER_TRADE_PCT
+            position_cap = equity * config.POSITION_SIZE_PCT
+            stake_by_risk = target_risk_value / risk_fraction
+            stake = min(position_cap, stake_by_risk, free_cash)
+            if stake <= 0:
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Ставка получилась нулевой{Style.RESET_ALL}")
+                return False
+
+            # лимит суммарного риска
+            total_risk_open = sum(p.get('risk_amount', 0) for p in self.paper_positions.values())
+            risk_amount_new = stake * risk_fraction
+            if (total_risk_open + risk_amount_new) > (equity * config.MAX_TOTAL_RISK_PCT):
+                if config.CONSOLE_LOG: print(f"{Fore.YELLOW}⚠️ Превышен лимит общего риска{Style.RESET_ALL}")
                 return False
             
-            # списываем доступный баланс и блокируем под позицию, как при реальной покупке/марже
-            self.paper_balance -= config.DEPOSIT_PER_TRADE
-            self.locked_margin += config.DEPOSIT_PER_TRADE
+            # списываем баланс и блокируем под позицию, как при реальной покупке/марже
+            self.paper_balance -= stake
+            self.locked_margin += stake
+            # симулируем проскальзывание и фактическую цену входа
+            fill_entry = current_price * (1 + config.SLIPPAGE_PCT / 100)
+            qty = stake / fill_entry
             self.paper_positions[symbol] = {
                 'entry': current_price,
                 'tp': plan['take_profit'],
@@ -355,11 +381,14 @@ class ExecutionEngine:
                 'start_time': time.time(),
                 'symbol': symbol,
                 'peak': current_price,  # для трейлинга
-                'stake': config.DEPOSIT_PER_TRADE
+                'stake': stake,
+                'risk_amount': risk_amount_new,
+                'fill_entry': fill_entry,
+                'qty': qty
             }
             
             if config.CONSOLE_LOG:
-                print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {current_price}{Style.RESET_ALL}")
+                print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {current_price} (stake ${stake:.2f}){Style.RESET_ALL}")
 
             self.storage.log_trade_open(
                 symbol=symbol,
@@ -403,9 +432,15 @@ class ExecutionEngine:
         pos = self.paper_positions.get(symbol)
         if not pos: return
 
-        pnl_percent = ((current_price - pos['entry']) / pos['entry']) * 100
         stake = pos.get('stake', 0)
-        pnl_amount = stake * (pnl_percent / 100)
+        fill_entry = pos.get('fill_entry', pos['entry'])
+        qty = pos.get('qty', stake / fill_entry if fill_entry else 0)
+        exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
+        exit_value = qty * exit_fill
+        fee_open = stake * config.TAKER_FEE_RATE
+        fee_close = exit_value * config.TAKER_FEE_RATE
+        pnl_amount = exit_value - stake - fee_open - fee_close
+        pnl_percent = (pnl_amount / stake * 100) if stake else 0.0
         # вернуть залог (освободить) + вернуть его в баланс, учесть PnL отдельно
         self.locked_margin = max(0.0, self.locked_margin - stake)
         self.paper_balance += stake + pnl_amount
