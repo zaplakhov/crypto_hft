@@ -338,6 +338,31 @@ class ExecutionEngine:
     def _calc_equity(self):
         return self.paper_balance + self.locked_margin
 
+    def _realize_partial(self, pos, current_price, fraction):
+        if fraction <= 0 or fraction >= 1: 
+            return 0.0
+        stake = pos.get('stake', 0)
+        qty = pos.get('qty', 0)
+        if stake <= 0 or qty <= 0:
+            return 0.0
+        partial_stake = stake * fraction
+        partial_qty = qty * fraction
+        exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
+        exit_value = partial_qty * exit_fill
+        fee_open = partial_stake * config.TAKER_FEE_RATE
+        fee_close = exit_value * config.TAKER_FEE_RATE
+        pnl_amount = exit_value - partial_stake - fee_open - fee_close
+
+        # обновить балансы и позицию
+        self.locked_margin = max(0.0, self.locked_margin - partial_stake)
+        self.paper_balance += partial_stake + pnl_amount
+        pos['stake'] = stake - partial_stake
+        pos['qty'] = qty - partial_qty
+        # риск на остаток (не ниже 0)
+        risk_fraction = max(0.0, (pos['entry'] - pos['sl']) / pos['entry']) if pos.get('entry') else 0.0
+        pos['risk_amount'] = pos['stake'] * risk_fraction
+        return pnl_amount
+
     async def execute_trade(self, symbol, plan, current_price):
         # бумагa
         if config.PAPER_TRADING:
@@ -375,16 +400,17 @@ class ExecutionEngine:
             fill_entry = current_price * (1 + config.SLIPPAGE_PCT / 100)
             qty = stake / fill_entry
             self.paper_positions[symbol] = {
-                'entry': current_price,
+                'entry': fill_entry,
                 'tp': plan['take_profit'],
                 'sl': plan['stop_loss'],
                 'start_time': time.time(),
                 'symbol': symbol,
-                'peak': current_price,  # для трейлинга
+                'peak': current_price,  # для трейлинга (по рыночной цене)
                 'stake': stake,
                 'risk_amount': risk_amount_new,
                 'fill_entry': fill_entry,
-                'qty': qty
+                'qty': qty,
+                'tp1_taken': False
             }
             
             if config.CONSOLE_LOG:
@@ -480,6 +506,8 @@ class ExecutionEngine:
             
             pos = self.paper_positions[symbol]
             current_price = tickers[symbol]['last']
+            entry_price = pos.get('entry', current_price)
+            pnl_pct_live = ((current_price - entry_price) / entry_price) * 100 if entry_price else 0.0
             now = time.time()
 
             # трейлинг: обновляем пик и подтягиваем SL вверх, если достигнут порог профита
@@ -490,6 +518,17 @@ class ExecutionEngine:
                     trail_stop = pos['peak'] * (1 - config.TRAIL_OFFSET_PCT / 100)
                     if trail_stop > pos['sl']:
                         pos['sl'] = trail_stop
+
+            # безубыток
+            if config.BREAKEVEN_AFTER_PCT > 0 and pnl_pct_live >= config.BREAKEVEN_AFTER_PCT and pos['sl'] < pos['entry']:
+                pos['sl'] = pos['entry']
+
+            # частичная фиксация
+            if config.PARTIAL_TP_PCT > 0 and (not pos.get('tp1_taken')) and pnl_pct_live >= config.PARTIAL_TP_PCT:
+                pnl_realized = self._realize_partial(pos, current_price, config.PARTIAL_TP_SIZE)
+                pos['tp1_taken'] = True
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}ℹ️ Частичный выход {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
 
             if current_price >= pos['tp']:
                 await self._finalize_position(symbol, pos['tp'], "✅ WIN (TP)", "tp")
