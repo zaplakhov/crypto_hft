@@ -359,8 +359,9 @@ class ExecutionEngine:
         partial_qty = qty * fraction
         exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
         exit_value = partial_qty * exit_fill
-        fee_open = partial_stake * config.TAKER_FEE_RATE
-        fee_close = exit_value * config.TAKER_FEE_RATE
+        fee_rate = getattr(config, "TRADING_FEE_RATE", getattr(config, "TAKER_FEE_RATE", 0.0))
+        fee_open = partial_stake * fee_rate
+        fee_close = exit_value * fee_rate
         pnl_amount = exit_value - partial_stake - fee_open - fee_close
 
         # обновить балансы и позицию
@@ -473,8 +474,9 @@ class ExecutionEngine:
         qty = pos.get('qty', stake / fill_entry if fill_entry else 0)
         exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
         exit_value = qty * exit_fill
-        fee_open = stake * config.TAKER_FEE_RATE
-        fee_close = exit_value * config.TAKER_FEE_RATE
+        fee_rate = getattr(config, "TRADING_FEE_RATE", getattr(config, "TAKER_FEE_RATE", 0.0))
+        fee_open = stake * fee_rate
+        fee_close = exit_value * fee_rate
         pnl_amount = exit_value - stake - fee_open - fee_close
         pnl_percent = (pnl_amount / stake * 100) if stake else 0.0
         # вернуть залог (освободить) + вернуть его в баланс, учесть PnL отдельно
