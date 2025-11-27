@@ -279,6 +279,73 @@ python healthcheck.py
 - `1` - бот не отвечает (heartbeat старше 60 сек)
 - `2` - ошибка подключения к БД
 
+## 🖥️ Systemd сервис
+
+Для запуска бота как системного сервиса создайте файл `/etc/systemd/system/crypto_hft.service`:
+
+```ini
+[Unit]
+Description=Beast Bot v17.0 - Crypto HFT Trading Bot
+After=network-online.target
+
+[Service]
+Type=simple
+User=your_user
+WorkingDirectory=/opt/crypto_hft
+Environment="PYTHONUNBUFFERED=1"
+Environment="USE_WEBSOCKET=1"
+ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**Управление сервисом:**
+
+```bash
+# Запустить сервис
+sudo systemctl start crypto_hft.service
+
+# Остановить сервис
+sudo systemctl stop crypto_hft.service
+
+# Перезапустить сервис
+sudo systemctl restart crypto_hft.service
+
+# Проверить статус
+sudo systemctl status crypto_hft.service
+
+# Включить автозапуск при загрузке системы
+sudo systemctl enable crypto_hft.service
+
+# Просмотр логов
+sudo journalctl -u crypto_hft.service -f
+```
+
+**Обновление на сервере:**
+
+```bash
+cd /opt/crypto_hft
+
+# Остановить сервис
+sudo systemctl stop crypto_hft.service
+
+# Получить обновления
+git pull origin main
+
+# Обновить зависимости (если нужно)
+source venv/bin/activate
+pip install -r requirements.txt --upgrade
+
+# Запустить сервис
+sudo systemctl start crypto_hft.service
+
+# Проверить статус
+sudo systemctl status crypto_hft.service
+```
+
 ## 🔧 Разработка
 
 ### Структура проекта
