@@ -1,0 +1,450 @@
+"""
+Main Event Loop - главный движок бота с поддержкой REST и WebSocket режимов.
+"""
+import asyncio
+import time
+from datetime import datetime
+from typing import Dict, Optional
+import ccxt.async_support as ccxt
+import config
+from colorama import Fore, Style
+from core.logger import print
+from core.execution import ExecutionEngine
+from telegram.bot_service import TelegramNotifier, TelegramController
+from strategies.signals import SignalProcessor
+
+
+class TradingEngine:
+    """
+    Главный движок торгового бота.
+    Поддерживает REST (v16) и WebSocket (v17) режимы.
+    """
+    
+    def __init__(self, storage):
+        """
+        Инициализация движка.
+        
+        Args:
+            storage: Storage или PGStorage экземпляр
+        """
+        if not config.BYBIT_API_KEY:
+            print(f"{Fore.RED}❌ ERROR: Ключи Mainnet не найдены!{Style.RESET_ALL}")
+            exit()
+        
+        self.exchange = ccxt.bybit({
+            'apiKey': config.BYBIT_API_KEY,
+            'secret': config.BYBIT_SECRET,
+            'enableRateLimit': True,
+            'options': {'defaultType': 'swap'}
+        })
+        
+        if config.TESTNET_MODE:
+            self.exchange.set_sandbox_mode(True)
+        
+        self.storage = storage
+        self.notifier = TelegramNotifier()
+        self.executor = ExecutionEngine(self.exchange, self.notifier, self.storage)
+        self.tg_controller = TelegramController(self)
+        
+        # WebSocket компоненты (инициализируются при необходимости)
+        self.websocket_client = None
+        self.sliding_window = None
+        self.orderbook_manager = None
+        self.volume_spike_detector = None
+        self.signal_processor = None
+        
+        # REST режим компоненты
+        self.previous_volumes = {}
+        self.previous_prices = {}
+        self.dynamic_blacklist = {}
+        self.last_alert_time = {}
+        
+        # Состояние
+        self.paused = False
+        self._last_pause_log = 0
+        self.current_tickers = {}  # Кеш тикеров для Telegram команд
+        
+        # Использовать WebSocket или REST
+        self.use_websocket = getattr(config, 'USE_WEBSOCKET', False)
+    
+    def resume(self):
+        """Возобновить работу."""
+        self.paused = False
+    
+    def pause(self):
+        """Приостановить работу."""
+        self.paused = True
+    
+    async def _init_websocket_mode(self):
+        """Инициализация WebSocket режима."""
+        # Lazy import WebSocket модулей
+        try:
+            from data.feed import BybitWebsocketClient
+            from data.sliding_window import MultiSymbolSlidingWindow
+            from data.orderbook import OrderBookManager
+            from strategies.volume_spike import VolumeSpikeDetector
+        except ImportError as e:
+            print(f"{Fore.RED}❌ Не удалось импортировать WebSocket модули: {e}{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}💡 Установите зависимости: pip install websockets{Style.RESET_ALL}")
+            raise
+        
+        symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
+        
+        # Инициализация компонентов
+        self.sliding_window = MultiSymbolSlidingWindow()
+        self.orderbook_manager = OrderBookManager()
+        self.volume_spike_detector = VolumeSpikeDetector(self.sliding_window)
+        self.signal_processor = SignalProcessor(self.exchange, self.orderbook_manager)
+        
+        # Callbacks для WebSocket
+        async def handle_trade(data):
+            """Обработка сделок из WebSocket."""
+            try:
+                topic = data.get('topic', '')
+                # Извлечь символ из topic (например, "publicTrade.BTCUSDT" -> "BTC/USDT:USDT")
+                symbol_part = topic.split('.')[-1]
+                symbol = f"{symbol_part[:-4]}/USDT:USDT" if symbol_part.endswith('USDT') else symbol_part
+                
+                trades = data.get('data', [])
+                for trade in trades:
+                    volume = float(trade.get('v', 0))  # объем в базовой валюте
+                    price = float(trade.get('p', 0))
+                    timestamp = float(trade.get('T', time.time() * 1000)) / 1000  # мс -> сек
+                    
+                    # Добавить в sliding window
+                    self.sliding_window.add_trade(symbol, volume * price, price, timestamp)
+                    
+                    # Обновить детектор объема
+                    self.volume_spike_detector.update(symbol, timestamp)
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ Ошибка обработки trade: {e}{Style.RESET_ALL}")
+        
+        async def handle_orderbook(data):
+            """Обработка стакана из WebSocket."""
+            try:
+                topic = data.get('topic', '')
+                symbol_part = topic.split('.')[-1]
+                symbol = f"{symbol_part[:-4]}/USDT:USDT" if symbol_part.endswith('USDT') else symbol_part
+                
+                orderbook_data = data.get('data', {})
+                if 's' in orderbook_data:  # snapshot
+                    bids = orderbook_data.get('b', [])
+                    asks = orderbook_data.get('a', [])
+                    self.orderbook_manager.update_snapshot(symbol, bids, asks)
+                elif 'b' in orderbook_data or 'a' in orderbook_data:  # delta
+                    bids = orderbook_data.get('b', [])
+                    asks = orderbook_data.get('a', [])
+                    self.orderbook_manager.update_delta(symbol, bids, asks)
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ Ошибка обработки orderbook: {e}{Style.RESET_ALL}")
+        
+        callbacks = {
+            'publicTrade': handle_trade,
+            'orderbook': handle_orderbook
+        }
+        
+        self.websocket_client = BybitWebsocketClient(symbols, callbacks)
+    
+    async def _websocket_strategy_loop(self):
+        """Цикл анализа стратегии в WebSocket режиме."""
+        while True:
+            try:
+                if self.paused:
+                    now = time.time()
+                    if config.CONSOLE_LOG and (now - self._last_pause_log) > 10:
+                        print(f"{Fore.YELLOW}⏸ Пауза: анализ рынка остановлен{Style.RESET_ALL}")
+                        self._last_pause_log = now
+                    await asyncio.sleep(1)
+                    continue
+                
+                # Проверка всех символов на всплески объема
+                current_time = time.time()
+                all_volumes = self.sliding_window.get_all_volumes(current_time)
+                
+                for symbol, volume in all_volumes.items():
+                    # Обновить детектор
+                    self.volume_spike_detector.update(symbol, current_time)
+                    
+                    # Проверить на всплеск
+                    if self.volume_spike_detector.is_spike(symbol):
+                        zscore = self.volume_spike_detector.get_zscore(symbol)
+                        
+                        # Получить текущую цену из orderbook или exchange
+                        ob = self.orderbook_manager.get_or_create(symbol)
+                        current_price = ob.get_best_bid() or ob.get_best_ask()
+                        
+                        if not current_price:
+                            # Fallback на exchange
+                            try:
+                                ticker = await self.exchange.fetch_ticker(symbol)
+                                current_price = ticker['last']
+                            except Exception:
+                                continue
+                        
+                        # Проверка кулдауна
+                        last_alert = self.last_alert_time.get(symbol, 0)
+                        cooldown_seconds = getattr(config, "COOLDOWN_SECONDS", 
+                                                  getattr(config, "COOLDOWN_MINUTES", 0) * 60)
+                        if current_time - last_alert <= cooldown_seconds:
+                            continue
+                        
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.CYAN}⚡ Volume Spike (Z={zscore:.2f}): {symbol} | Объем: ${volume:,.0f}{Style.RESET_ALL}")
+                        
+                        # Полный анализ контекста
+                        percentage = 0.0  # В WebSocket режиме процент берем из другого источника
+                        context, reason = await self.signal_processor.analyze_full_context(
+                            symbol, percentage, self.dynamic_blacklist
+                        )
+                        
+                        if context:
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.GREEN}   >>> ✅ Сигнал принят, готовим сделку{Style.RESET_ALL}")
+                            
+                            self.storage.log_signal(
+                                symbol=symbol,
+                                trigger="VOLUME_SPIKE",
+                                price=context['price'],
+                                rsi=context['rsi'],
+                                ob_ratio=context['ob_ratio'],
+                                spread=context['spread'],
+                                vol_delta=volume,
+                                price_jump=0.0,
+                                decision="accepted",
+                                reason="ok"
+                            )
+                            
+                            # Отправить сигнал в очередь исполнения
+                            await self.executor.execution_queue.put_signal(
+                                symbol, context['plan'], context['price']
+                            )
+                            
+                            self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
+                            self.last_alert_time[symbol] = current_time
+                        else:
+                            self.storage.log_signal(
+                                symbol=symbol,
+                                trigger="VOLUME_SPIKE",
+                                price=current_price,
+                                rsi=0,
+                                ob_ratio=0,
+                                spread=0,
+                                vol_delta=volume,
+                                price_jump=0.0,
+                                decision="rejected",
+                                reason=reason
+                            )
+                            if config.CONSOLE_LOG and "Penalty" not in reason:
+                                print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
+                
+                await asyncio.sleep(1)  # Проверка каждую секунду
+                
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.RED}⚠️ Ошибка в WebSocket strategy loop: {e}{Style.RESET_ALL}")
+                self.storage.log_event("error", "websocket_strategy_loop", {"error": str(e)})
+                await asyncio.sleep(1)
+    
+    async def _rest_strategy_loop(self):
+        """Цикл анализа стратегии в REST режиме (v16 совместимость)."""
+        from strategies.signals import SignalProcessor
+        
+        signal_processor = SignalProcessor(self.exchange)
+        
+        while True:
+            try:
+                tickers = await self.exchange.fetch_tickers()
+                self.current_tickers = tickers
+                
+                await self.executor.monitor_paper_positions(tickers)
+                
+                if self.paused:
+                    now = time.time()
+                    if config.CONSOLE_LOG and (now - self._last_pause_log) > 10:
+                        print(f"{Fore.YELLOW}⏸ Пауза: анализ рынка остановлен (ожидаю команду /start){Style.RESET_ALL}")
+                        self._last_pause_log = now
+                else:
+                    await self._detect_anomalies_rest(tickers, signal_processor)
+                
+                # Heartbeat
+                self.storage.heartbeat()
+                
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.RED}⚠️ Ошибка цикла: {e}{Style.RESET_ALL}")
+                self.storage.log_event("error", "main_loop", {"error": str(e)})
+            
+            await asyncio.sleep(config.POLL_INTERVAL)
+    
+    async def _detect_anomalies_rest(self, tickers, signal_processor):
+        """Обнаружение аномалий в REST режиме (портировано из v16)."""
+        current_ts = time.time()
+        
+        # Дашборд
+        valid_coins = sum(1 for v in tickers.values() if v['quoteVolume'] > config.MIN_24H_VOLUME)
+        btc_price = tickers.get('BTC/USDT:USDT', {}).get('last', 0)
+        
+        if not config.CONSOLE_LOG:
+            time_now = datetime.now().strftime("%H:%M:%S")
+            print(f"\r[{time_now}] 🔍 Scan: {len(tickers)} pairs | Valid: {valid_coins}...", end="")
+        else:
+            time_now = datetime.now().strftime("%H:%M:%S")
+            header = (
+                f"\n--- ⏳ ЦИКЛ {time_now} --- "
+                f"BTC: ${btc_price:,.0f} | Проходит объемный фильтр: {valid_coins} | "
+                f"Открытых бумаг: {len(self.executor.paper_positions)}"
+            )
+            print(f"{Fore.LIGHTBLACK_EX}{header}{Style.RESET_ALL}")
+        
+        for symbol, data in tickers.items():
+            current_vol = data['quoteVolume']
+            current_price = data['last']
+            percentage = data.get('percentage', 0)
+            
+            if symbol not in self.previous_volumes:
+                self.previous_volumes[symbol] = current_vol
+                self.previous_prices[symbol] = current_price
+                continue
+            
+            vol_delta = current_vol - self.previous_volumes[symbol]
+            prev_price = self.previous_prices[symbol]
+            price_delta_percent = 0
+            if prev_price > 0:
+                price_delta_percent = ((current_price - prev_price) / prev_price) * 100
+            
+            # Триггеры
+            is_volume_spike = (vol_delta > config.SPIKE_THRESHOLD_USDT)
+            target_price_jump = getattr(config, 'PRICE_JUMP_PERCENT', 0.2)
+            is_price_spike = (price_delta_percent > target_price_jump)
+            
+            # Обработка сигнала
+            if (is_volume_spike or is_price_spike) and percentage > 0:
+                last_alert = self.last_alert_time.get(symbol, 0)
+                cooldown_seconds = getattr(config, "COOLDOWN_SECONDS",
+                                          getattr(config, "COOLDOWN_MINUTES", 0) * 60)
+                if current_ts - last_alert > cooldown_seconds:
+                    if config.CONSOLE_LOG:
+                        trigger_msg = "VOL" if is_volume_spike else "PRICE"
+                        if is_volume_spike and is_price_spike:
+                            trigger_msg = "COMBO"
+                        print(f"{Fore.CYAN}⚡ Триггер ({trigger_msg}): {symbol:<10} | "
+                              f"Прирост объема: ${vol_delta:,.0f} | Прыжок цены: {price_delta_percent:.2f}%{Style.RESET_ALL}")
+                    
+                    context, reason = await signal_processor.analyze_full_context(
+                        symbol, percentage, self.dynamic_blacklist
+                    )
+                    
+                    if context:
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.GREEN}   >>> ✅ Сигнал принят, готовим сделку{Style.RESET_ALL}")
+                        
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=context['price'],
+                            rsi=context['rsi'],
+                            ob_ratio=context['ob_ratio'],
+                            spread=context['spread'],
+                            vol_delta=vol_delta,
+                            price_jump=price_delta_percent,
+                            decision="accepted",
+                            reason="ok"
+                        )
+                        
+                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'])
+                        if success:
+                            self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
+                            self.last_alert_time[symbol] = current_ts
+                    else:
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=current_price,
+                            rsi=0,
+                            ob_ratio=0,
+                            spread=0,
+                            vol_delta=vol_delta,
+                            price_jump=price_delta_percent,
+                            decision="rejected",
+                            reason=reason
+                        )
+                        if config.CONSOLE_LOG and "Penalty" not in reason:
+                            print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
+            
+            self.previous_volumes[symbol] = current_vol
+            self.previous_prices[symbol] = current_price
+    
+    async def run(self):
+        """Запуск главного цикла."""
+        print(f"\n{Fore.GREEN}🚀 Beast Bot v17.0 Started...{Style.RESET_ALL}")
+        mode_str = "WebSocket" if self.use_websocket else "REST"
+        print(f"{Fore.CYAN}📡 Режим: {mode_str}{Style.RESET_ALL}")
+        
+        await self.notifier.send_alert(f"🤖 <b>Bot v17.0</b>\nMode: {mode_str}")
+        
+        # Запуск Telegram контроллера
+        tg_task = asyncio.create_task(self.tg_controller.run())
+        
+        # Запуск execution queue worker
+        exec_task = asyncio.create_task(self.executor.execution_queue.worker())
+        
+        try:
+            if self.use_websocket:
+                # WebSocket режим
+                await self._init_websocket_mode()
+                ws_task = asyncio.create_task(self.websocket_client.start())
+                strategy_task = asyncio.create_task(self._websocket_strategy_loop())
+                
+                # Мониторинг позиций
+                async def monitor_positions():
+                    while True:
+                        try:
+                            # Получаем цены из orderbook или exchange
+                            tickers = {}
+                            symbols_to_check = list(self.executor.paper_positions.keys())
+                            if not symbols_to_check:
+                                await asyncio.sleep(2)
+                                continue
+                                
+                            for symbol in symbols_to_check:
+                                ob = self.orderbook_manager.get_or_create(symbol)
+                                best_bid = ob.get_best_bid()
+                                best_ask = ob.get_best_ask()
+                                if best_bid and best_ask:
+                                    tickers[symbol] = {'last': (best_bid + best_ask) / 2}
+                                else:
+                                    try:
+                                        ticker = await self.exchange.fetch_ticker(symbol)
+                                        tickers[symbol] = {'last': ticker['last']}
+                                    except Exception:
+                                        pass
+                            
+                            if tickers:
+                                await self.executor.monitor_paper_positions(tickers)
+                        except Exception as e:
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.YELLOW}⚠️ Ошибка мониторинга позиций: {e}{Style.RESET_ALL}")
+                        await asyncio.sleep(2)
+                
+                monitor_task = asyncio.create_task(monitor_positions())
+                
+                await asyncio.gather(ws_task, strategy_task, monitor_task, tg_task, exec_task)
+            else:
+                # REST режим (v16 совместимость)
+                await asyncio.gather(self._rest_strategy_loop(), tg_task, exec_task)
+        
+        except KeyboardInterrupt:
+            print(f"\n{Fore.YELLOW}⚠️ Остановка бота...{Style.RESET_ALL}")
+        finally:
+            await self.close()
+    
+    async def close(self):
+        """Закрытие соединений."""
+        if self.websocket_client:
+            await self.websocket_client.stop()
+        if hasattr(self.executor.execution_queue, 'stop'):
+            self.executor.execution_queue.stop()
+        await self.exchange.close()
+

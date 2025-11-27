@@ -1,0 +1,308 @@
+"""
+Execution Engine - исполнение сделок через ccxt с поддержкой paper trading и очереди сигналов.
+"""
+import asyncio
+import time
+import config
+from colorama import Fore, Style
+from core.logger import print
+
+
+class ExecutionQueue:
+    """Очередь для асинхронного исполнения сигналов от стратегии."""
+    
+    def __init__(self, executor):
+        self.queue = asyncio.Queue()
+        self.executor = executor
+        self.running = False
+        
+    async def put_signal(self, symbol, plan, current_price):
+        """Поместить сигнал в очередь для исполнения."""
+        await self.queue.put({
+            'symbol': symbol,
+            'plan': plan,
+            'current_price': current_price
+        })
+        
+    async def worker(self):
+        """Worker для обработки сигналов из очереди."""
+        self.running = True
+        while self.running:
+            try:
+                signal = await asyncio.wait_for(self.queue.get(), timeout=1.0)
+                symbol = signal['symbol']
+                plan = signal['plan']
+                current_price = signal['current_price']
+                
+                # Исполнение через executor (может быть блокирующим, но в отдельном worker)
+                success = await self.executor.execute_trade(symbol, plan, current_price)
+                if not success and config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ Не удалось исполнить сигнал для {symbol}{Style.RESET_ALL}")
+                    
+                self.queue.task_done()
+            except asyncio.TimeoutError:
+                continue
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.RED}⚠️ Ошибка в execution worker: {e}{Style.RESET_ALL}")
+                    
+    def stop(self):
+        """Остановить worker."""
+        self.running = False
+
+
+class ExecutionEngine:
+    """Движок исполнения сделок с поддержкой paper trading."""
+    
+    def __init__(self, exchange, notifier, storage):
+        self.exchange = exchange
+        self.notifier = notifier
+        self.storage = storage
+        self.paper_positions = {} 
+        self.chart_base = "https://www.bybit.com/trade/usdt/"
+        self.paper_balance = config.PAPER_START_BALANCE
+        self.locked_margin = 0.0  # сколько забронировано под открытые бумажные позиции
+        self.execution_queue = ExecutionQueue(self)
+
+    def build_chart_link(self, symbol):
+        base = symbol.split('/')[0].replace('.', '')
+        return f"{self.chart_base}{base.lower()}usdt"
+
+    def _calc_equity(self):
+        return self.paper_balance + self.locked_margin
+
+    def _realize_partial(self, pos, current_price, fraction):
+        if fraction <= 0 or fraction >= 1: 
+            return 0.0
+        stake = pos.get('stake', 0)
+        qty = pos.get('qty', 0)
+        if stake <= 0 or qty <= 0:
+            return 0.0
+        partial_stake = stake * fraction
+        partial_qty = qty * fraction
+        exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
+        exit_value = partial_qty * exit_fill
+        fee_rate = getattr(config, "TRADING_FEE_RATE", getattr(config, "TAKER_FEE_RATE", 0.0))
+        fee_open = partial_stake * fee_rate
+        fee_close = exit_value * fee_rate
+        pnl_amount = exit_value - partial_stake - fee_open - fee_close
+
+        # обновить балансы и позицию
+        self.locked_margin = max(0.0, self.locked_margin - partial_stake)
+        self.paper_balance += partial_stake + pnl_amount
+        pos['stake'] = stake - partial_stake
+        pos['qty'] = qty - partial_qty
+        # риск на остаток (не ниже 0)
+        risk_fraction = max(0.0, (pos['entry'] - pos['sl']) / pos['entry']) if pos.get('entry') else 0.0
+        pos['risk_amount'] = pos['stake'] * risk_fraction
+        return pnl_amount
+
+    async def execute_trade(self, symbol, plan, current_price):
+        """Исполнить сделку (paper или real)."""
+        # бумага
+        if config.PAPER_TRADING:
+            if len(self.paper_positions) >= config.MAX_OPEN_POSITIONS:
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Max Paper positions reached{Style.RESET_ALL}")
+                return False
+            equity = self._calc_equity()
+            free_cash = self.paper_balance
+            if equity <= 0 or free_cash <= 0:
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Баланс исчерпан{Style.RESET_ALL}")
+                return False
+            risk_fraction = (current_price - plan['stop_loss']) / current_price
+            if risk_fraction <= 0:
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Невалидный SL (ниже/равно входу){Style.RESET_ALL}")
+                return False
+            target_risk_value = equity * config.RISK_PER_TRADE_PCT
+            position_cap = equity * config.POSITION_SIZE_PCT
+            stake_by_risk = target_risk_value / risk_fraction
+            stake = min(position_cap, stake_by_risk, free_cash)
+            if stake <= 0:
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Ставка получилась нулевой{Style.RESET_ALL}")
+                return False
+
+            # лимит суммарного риска
+            total_risk_open = sum(p.get('risk_amount', 0) for p in self.paper_positions.values())
+            risk_amount_new = stake * risk_fraction
+            if (total_risk_open + risk_amount_new) > (equity * config.MAX_TOTAL_RISK_PCT):
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Превышен лимит общего риска{Style.RESET_ALL}")
+                return False
+            
+            # списываем баланс и блокируем под позицию, как при реальной покупке/марже
+            self.paper_balance -= stake
+            self.locked_margin += stake
+            # симулируем проскальзывание и фактическую цену входа
+            fill_entry = current_price * (1 + config.SLIPPAGE_PCT / 100)
+            qty = stake / fill_entry
+            self.paper_positions[symbol] = {
+                'entry': fill_entry,
+                'tp': plan['take_profit'],
+                'sl': plan['stop_loss'],
+                'start_time': time.time(),
+                'symbol': symbol,
+                'peak': current_price,  # для трейлинга (по рыночной цене)
+                'stake': stake,
+                'risk_amount': risk_amount_new,
+                'fill_entry': fill_entry,
+                'qty': qty,
+                'tp1_taken': False
+            }
+            
+            if config.CONSOLE_LOG:
+                print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {current_price} (stake ${stake:.2f}){Style.RESET_ALL}")
+
+            self.storage.log_trade_open(
+                symbol=symbol,
+                side="buy",
+                entry=current_price,
+                sl=plan['stop_loss'],
+                tp=plan['take_profit'],
+                mode="paper",
+                reason="signal_accepted"
+            )
+            
+            pair_label = symbol.split(':')[0]
+            chart_link = self.build_chart_link(symbol)
+            msg = (
+                f"📝 <b>Открыт paper-сделка: {pair_label}</b>\n"
+                f"🔹 Вход: {current_price}\n"
+                f"🛡 SL: {plan['stop_loss']:.4f}\n"
+                f"🎯 TP: {plan['take_profit']:.4f}\n"
+                f"📈 График: {chart_link}\n"
+                f"<i>Данные рынка реальные, деньги виртуальные.</i>"
+            )
+            await self.notifier.send_alert(msg)
+            return True
+        else:
+            # реал: проверяем баланс USDT
+            try:
+                # ccxt.async_support уже асинхронный
+                bal = await self.exchange.fetch_balance()
+                free_usdt = bal.get('USDT', {}).get('free', 0)
+                if free_usdt < config.DEPOSIT_PER_TRADE:
+                    if config.CONSOLE_LOG: 
+                        print(f"{Fore.YELLOW}⚠️ Недостаточно USDT для сделки (free {free_usdt}){Style.RESET_ALL}")
+                    return False
+            except Exception as e:
+                if config.CONSOLE_LOG: 
+                    print(f"{Fore.YELLOW}⚠️ Не удалось получить баланс: {e}{Style.RESET_ALL}")
+                return False
+            # Реальная торговля пока не реализована
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ Реальная торговля не активна в коде (stub){Style.RESET_ALL}")
+            return False
+
+    async def _finalize_position(self, symbol, current_price, result, reason_tag):
+        pos = self.paper_positions.get(symbol)
+        if not pos: 
+            return
+
+        stake = pos.get('stake', 0)
+        fill_entry = pos.get('fill_entry', pos['entry'])
+        qty = pos.get('qty', stake / fill_entry if fill_entry else 0)
+        exit_fill = current_price * (1 - config.SLIPPAGE_PCT / 100)
+        exit_value = qty * exit_fill
+        fee_rate = getattr(config, "TRADING_FEE_RATE", getattr(config, "TAKER_FEE_RATE", 0.0))
+        fee_open = stake * fee_rate
+        fee_close = exit_value * fee_rate
+        pnl_amount = exit_value - stake - fee_open - fee_close
+        pnl_percent = (pnl_amount / stake * 100) if stake else 0.0
+        # вернуть залог (освободить) + вернуть его в баланс, учесть PnL отдельно
+        self.locked_margin = max(0.0, self.locked_margin - stake)
+        self.paper_balance += stake + pnl_amount
+        duration = int(time.time() - pos['start_time'])
+
+        if config.CONSOLE_LOG:
+            color = Fore.GREEN if "WIN" in result else Fore.RED
+            print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s) | Баланс: {self.paper_balance:.2f}{Style.RESET_ALL}")
+
+        msg = (
+            f"<b>{result} CLOSED: {symbol.split(':')[0]}</b>\n"
+            f"💵 PnL: <b>{pnl_percent:.2f}%</b>\n"
+            f"💰 Баланс: {self.paper_balance:.2f}\n"
+            f"⏱ Duration: {duration}s\n"
+            f"🚪 Exit: {current_price}"
+        )
+        await self.notifier.send_alert(msg)
+
+        self.storage.log_trade_close(
+            symbol=symbol,
+            entry=pos['entry'],
+            exit_price=current_price,
+            pnl_pct=pnl_percent,
+            result=result,
+            duration_sec=duration,
+            mode="paper",
+            reason=reason_tag
+        )
+
+        del self.paper_positions[symbol]
+
+    async def monitor_paper_positions(self, tickers):
+        """Мониторинг открытых paper позиций."""
+        if not self.paper_positions: 
+            return
+
+        for symbol in list(self.paper_positions.keys()):
+            if symbol not in tickers: 
+                continue
+            
+            pos = self.paper_positions[symbol]
+            current_price = tickers[symbol]['last']
+            entry_price = pos.get('entry', current_price)
+            pnl_pct_live = ((current_price - entry_price) / entry_price) * 100 if entry_price else 0.0
+            now = time.time()
+
+            # трейлинг: обновляем пик и подтягиваем SL вверх, если достигнут порог профита
+            if config.TRAIL_AFTER_PCT > 0:
+                pos['peak'] = max(pos.get('peak', pos['entry']), current_price)
+                peak_profit = ((pos['peak'] - pos['entry']) / pos['entry']) * 100
+                if peak_profit >= config.TRAIL_AFTER_PCT:
+                    trail_stop = pos['peak'] * (1 - config.TRAIL_OFFSET_PCT / 100)
+                    if trail_stop > pos['sl']:
+                        pos['sl'] = trail_stop
+
+            # безубыток
+            if config.BREAKEVEN_AFTER_PCT > 0 and pnl_pct_live >= config.BREAKEVEN_AFTER_PCT and pos['sl'] < pos['entry']:
+                pos['sl'] = pos['entry']
+
+            # частичная фиксация
+            if config.PARTIAL_TP_PCT > 0 and (not pos.get('tp1_taken')) and pnl_pct_live >= config.PARTIAL_TP_PCT:
+                pnl_realized = self._realize_partial(pos, current_price, config.PARTIAL_TP_SIZE)
+                pos['tp1_taken'] = True
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}ℹ️ Частичный выход {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
+
+            if current_price >= pos['tp']:
+                await self._finalize_position(symbol, pos['tp'], "✅ WIN (TP)", "tp")
+            elif current_price <= pos['sl']:
+                await self._finalize_position(symbol, pos['sl'], "❌ LOSS (SL)", "sl")
+            else:
+                # тайм-аут
+                if config.TIMEOUT_MINUTES > 0:
+                    ttl = config.TIMEOUT_MINUTES * 60
+                    if (now - pos['start_time']) >= ttl:
+                        await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
+
+    async def force_close_all(self, tickers, reason="manual_close_all"):
+        """Принудительно закрыть все позиции."""
+        for symbol in list(self.paper_positions.keys()):
+            price = tickers.get(symbol, {}).get('last')
+            if price:
+                await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+
+    async def force_close_symbol(self, symbol, tickers, reason="manual_close"):
+        """Принудительно закрыть позицию по символу."""
+        if symbol not in self.paper_positions: 
+            return False
+        price = tickers.get(symbol, {}).get('last')
+        if not price: 
+            return False
+        await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+        return True
+

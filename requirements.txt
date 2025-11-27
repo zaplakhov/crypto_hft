@@ -4,3 +4,4 @@ pandas
 colorama
 python-dotenv
 psycopg[binary]
+websockets

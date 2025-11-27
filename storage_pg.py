@@ -108,46 +108,119 @@ class PGStorage:
                 id INTEGER PRIMARY KEY,
                 ts TIMESTAMPTZ
             )""")
+            
+            # Синхронизация последовательностей с максимальными значениями
+            # Это исправляет проблему рассинхронизации после ручных вставок
+            try:
+                cur.execute("""
+                    SELECT setval('signals_id_seq', COALESCE((SELECT MAX(id) FROM signals), 1), true);
+                """)
+                cur.execute("""
+                    SELECT setval('trades_id_seq', COALESCE((SELECT MAX(id) FROM trades), 1), true);
+                """)
+                cur.execute("""
+                    SELECT setval('logs_id_seq', COALESCE((SELECT MAX(id) FROM logs), 1), true);
+                """)
+            except Exception:
+                # Если последовательности еще не существуют, это нормально
+                pass
 
     def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
                    ob_ratio: float, spread: float, vol_delta: float,
                    price_jump: float, decision: str, reason: str):
         def _do(cur):
-            cur.execute(
-                """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
-            )
+            try:
+                cur.execute(
+                    """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+                )
+            except Exception as e:
+                # Если ошибка дублирования ключа, синхронизируем последовательность и повторяем
+                if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
+                    try:
+                        cur.execute("SELECT setval('signals_id_seq', (SELECT MAX(id) FROM signals), true)")
+                        cur.execute(
+                            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+                        )
+                    except Exception:
+                        # Если все еще ошибка, просто игнорируем (лучше потерять один лог, чем упасть)
+                        pass
+                else:
+                    raise
         self._with_retry(_do)
 
     def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
                        tp: float, mode: str = "paper", reason: str = ""):
         def _do(cur):
-            cur.execute(
-                """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
-            )
+            try:
+                cur.execute(
+                    """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+                )
+            except Exception as e:
+                if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
+                    try:
+                        cur.execute("SELECT setval('trades_id_seq', (SELECT MAX(id) FROM trades), true)")
+                        cur.execute(
+                            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                            (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+                        )
+                    except Exception:
+                        pass
+                else:
+                    raise
         self._with_retry(_do)
 
     def log_trade_close(self, symbol: str, entry: float, exit_price: float,
                         pnl_pct: float, result: str, duration_sec: int,
                         mode: str = "paper", reason: str = ""):
         def _do(cur):
-            cur.execute(
-                """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
-            )
+            try:
+                cur.execute(
+                    """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+                )
+            except Exception as e:
+                if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
+                    try:
+                        cur.execute("SELECT setval('trades_id_seq', (SELECT MAX(id) FROM trades), true)")
+                        cur.execute(
+                            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+                        )
+                    except Exception:
+                        pass
+                else:
+                    raise
         self._with_retry(_do)
 
     def log_event(self, level: str, message: str, context: Optional[Dict[str, Any]] = None):
         payload = json.dumps(context or {}, ensure_ascii=False)
         def _do(cur):
-            cur.execute(
-                "INSERT INTO logs(ts, level, message, context) VALUES (%s, %s, %s, %s)",
-                (utc_now_iso(), level, message, payload)
-            )
+            try:
+                cur.execute(
+                    "INSERT INTO logs(ts, level, message, context) VALUES (%s, %s, %s, %s)",
+                    (utc_now_iso(), level, message, payload)
+                )
+            except Exception as e:
+                if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
+                    try:
+                        cur.execute("SELECT setval('logs_id_seq', (SELECT MAX(id) FROM logs), true)")
+                        cur.execute(
+                            "INSERT INTO logs(ts, level, message, context) VALUES (%s, %s, %s, %s)",
+                            (utc_now_iso(), level, message, payload)
+                        )
+                    except Exception:
+                        pass
+                else:
+                    raise
         self._with_retry(_do)
 
     def heartbeat(self):

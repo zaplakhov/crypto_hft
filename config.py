@@ -28,6 +28,7 @@ def env_flag(name: str, default: bool = False) -> bool:
 TESTNET_MODE = False        # False = REAL MONEY (Mainnet)
 PAPER_TRADING = True        # True = Симуляция (Деньги не тратим)
 CONSOLE_LOG = True          # True = Видеть матрицу в консоли
+USE_WEBSOCKET = env_flag("USE_WEBSOCKET", False)  # True = WebSocket режим (v17), False = REST (v16)
 
 # ==========================================
 # 🚨 РУЧНАЯ НАСТРОЙКА ФИЛЬТРОВ 🚨
@@ -109,3 +110,12 @@ PG_USER = os.getenv("PG_USER", "")
 PG_PASSWORD = os.getenv("PG_PASSWORD", "")
 PG_DATABASE = os.getenv("PG_DATABASE", "crypto_hft")
 PG_SSLMODE = os.getenv("PG_SSLMODE", "prefer")
+
+# ==========================================
+# 📡 WEBSOCKET ПАРАМЕТРЫ (v17)
+# ==========================================
+WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки на WebSocket
+SLIDING_WINDOW_SECONDS = 60  # Размер окна для расчета объемов (секунды)
+ZSCORE_WINDOW_SECONDS = 300  # Размер окна для истории Z-Score (секунды)
+ZSCORE_THRESHOLD = 3.0  # Порог Z-Score для сигнала
+WEBSOCKET_RECONNECT_DELAY = 5  # Задержка переподключения (секунды)
