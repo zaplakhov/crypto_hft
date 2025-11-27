@@ -119,25 +119,48 @@ sgupdate
 
 ### Ошибка "No module named 'websockets'"
 
-**Причина:** Библиотека `websockets` не установлена в виртуальном окружении.
+**Причина:** Библиотека `websockets` не установлена в виртуальном окружении, которое использует systemd.
 
 **Решение:**
 
 ```bash
 cd /opt/crypto_hft
-source venv/bin/activate
-pip install websockets
+
+# ВАЖНО: Используйте полный путь к pip из venv, чтобы установить в правильное окружение
+/opt/crypto_hft/venv/bin/pip install websockets
 
 # Или установить все зависимости заново
-pip install -r requirements.txt
+/opt/crypto_hft/venv/bin/pip install -r requirements.txt
 
-# Проверить установку
-pip show websockets
+# Проверить установку (используя Python из venv)
+/opt/crypto_hft/venv/bin/python -c "import websockets; print('OK')"
+
+# Проверить, что systemd использует правильный Python
+sudo systemctl show crypto_hft.service | grep ExecStart
+```
+
+**Альтернативный способ (если venv активирован):**
+
+```bash
+cd /opt/crypto_hft
+source venv/bin/activate
+pip install websockets
+pip install -r requirements.txt  # Установить все зависимости
+deactivate
 ```
 
 После установки перезапустите сервис:
 ```bash
 sudo systemctl restart crypto_hft.service
+```
+
+**Проверка после установки:**
+
+```bash
+# Проверить логи
+sudo journalctl -u crypto_hft.service -n 20
+
+# Должно быть без ошибки "No module named 'websockets'"
 ```
 
 ### Бот запускается в REST режиме вместо WebSocket
