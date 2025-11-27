@@ -67,7 +67,7 @@ class TelegramController:
                 "keyboard": [
                     ["/start", "/stop"],
                     ["/status", "/positions"],
-                    ["/close_all", "/stats"],
+                    ["/stats", "/help"],
                 ],
                 "resize_keyboard": True
             }
@@ -115,18 +115,69 @@ class TelegramController:
             await self.send("⏸ Сканер остановлен", keyboard=True)
             return
         if low == "/status":
-            status = "⏸ Пауза" if self.bot.paused else "✅ Активен"
-            bal_line = (
-                f"Бумажный баланс: {self.bot.executor.paper_balance:.2f}" 
-                if config.PAPER_TRADING 
-                else "Режим: REAL (баланс по бирже)"
-            )
-            # Проверяем реальный режим из движка
-            mode_line = "Режим: WebSocket" if getattr(self.bot, 'use_websocket', False) else "Режим: REST"
-            await self.send(
-                f"{status}\n{bal_line}\nОткрыто бумажных позиций: {len(self.bot.executor.paper_positions)}\n{mode_line}",
-                keyboard=True
-            )
+            # Статус работы
+            status_emoji = "⏸" if self.bot.paused else "✅"
+            status_text = "Пауза" if self.bot.paused else "Активен"
+            
+            # Режим работы
+            mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
+            mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
+            
+            # Информация о балансе и позициях
+            if config.PAPER_TRADING:
+                free_balance = self.bot.executor.paper_balance
+                locked_margin = getattr(self.bot.executor, 'locked_margin', 0.0)
+                equity = free_balance + locked_margin
+                open_positions = len(self.bot.executor.paper_positions)
+                
+                # Расчет общего PnL открытых позиций
+                total_unrealized_pnl = 0.0
+                try:
+                    if hasattr(self.bot, 'exchange'):
+                        tickers = await self.bot.exchange.fetch_tickers()
+                    else:
+                        tickers = getattr(self.bot, 'current_tickers', {})
+                    
+                    for sym, pos in self.bot.executor.paper_positions.items():
+                        entry_price = pos.get('entry', 0)
+                        current_price = tickers.get(sym, {}).get('last', entry_price) if tickers else entry_price
+                        stake = pos.get('stake', 0)
+                        if entry_price > 0:
+                            pnl_pct = ((current_price - entry_price) / entry_price * 100)
+                            total_unrealized_pnl += stake * (pnl_pct / 100)
+                except Exception:
+                    pass
+                
+                pnl_emoji = "🟢" if total_unrealized_pnl >= 0 else "🔴"
+                pnl_sign = "+" if total_unrealized_pnl >= 0 else ""
+                
+                msg = (
+                    f"<b>📊 Статус бота</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━\n"
+                    f"{status_emoji} <b>Состояние:</b> {status_text}\n"
+                    f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"\n"
+                    f"<b>💰 Финансы (Paper)</b>\n"
+                    f"💵 Свободно: <b>${free_balance:.2f}</b>\n"
+                    f"🔒 Заблокировано: <b>${locked_margin:.2f}</b>\n"
+                    f"📈 Equity: <b>${equity:.2f}</b>\n"
+                    f"{pnl_emoji} Нереализованный PnL: <b>{pnl_sign}${total_unrealized_pnl:.2f}</b>\n"
+                    f"\n"
+                    f"<b>📂 Позиции</b>\n"
+                    f"📊 Открыто: <b>{open_positions}</b>\n"
+                    f"📋 Максимум: {config.MAX_OPEN_POSITIONS}"
+                )
+            else:
+                msg = (
+                    f"<b>📊 Статус бота</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━\n"
+                    f"{status_emoji} <b>Состояние:</b> {status_text}\n"
+                    f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"💰 <b>Режим:</b> REAL TRADING\n"
+                    f"📊 Открыто позиций: <b>{len(self.bot.executor.paper_positions)}</b>"
+                )
+            
+            await self.send(msg, keyboard=True)
             return
         if low == "/positions":
             if not self.bot.executor.paper_positions:
@@ -230,7 +281,18 @@ class TelegramController:
             await self.send("Закрытие запрошено" if ok else "Позиция не найдена или нет цены")
             return
         if low == "/help":
-            await self.send("Доступно: /start /stop /status /positions /close <symbol> /close_all /stats")
+            help_msg = (
+                "<b>🤖 Команды бота</b>\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                "▶️ <code>/start</code> - Запустить сканер\n"
+                "⏸ <code>/stop</code> - Остановить сканер\n"
+                "📊 <code>/status</code> - Статус бота и баланс\n"
+                "📂 <code>/positions</code> - Открытые позиции\n"
+                "📈 <code>/stats</code> - Статистика сигналов и сделок\n"
+                "🚪 <code>/close SYMBOL</code> - Закрыть позицию\n"
+                "ℹ️ <code>/help</code> - Эта справка"
+            )
+            await self.send(help_msg)
             return
         if low == "/stats":
             try:
@@ -242,45 +304,102 @@ class TelegramController:
                 winrate = stats.get("winrate", 0.0)
                 wins = stats.get("wins", 0)
                 losses = stats.get("losses", 0)
+                total_trades = wins + losses
                 health = self.bot.storage.get_health()
-                hb = f"{health['age_sec']:.1f}s" if health.get("age_sec") is not None else "n/a"
-                bal_line = (
-                    f"Бумажный баланс: {self.bot.executor.paper_balance:.2f}" 
-                    if config.PAPER_TRADING 
-                    else "Режим: REAL"
-                )
+                
+                # Форматирование времени heartbeat
+                hb_age = health.get("age_sec")
+                if hb_age is not None:
+                    if hb_age < 60:
+                        hb_str = f"{hb_age:.1f}с"
+                    elif hb_age < 3600:
+                        hb_str = f"{int(hb_age // 60)}м {int(hb_age % 60)}с"
+                    else:
+                        hb_str = f"{int(hb_age // 3600)}ч {int((hb_age % 3600) // 60)}м"
+                    hb_status = "🟢" if hb_age < 60 else "🟡"
+                else:
+                    hb_str = "n/a"
+                    hb_status = "🔴"
+                
+                # Режим работы
+                mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
+                mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
+                
+                # Статистика сигналов
+                accepted = sigs.get('accepted', 0)
+                rejected = sigs.get('rejected', 0)
+                total_signals = accepted + rejected
+                accept_rate = (accepted / total_signals * 100) if total_signals > 0 else 0.0
+                
+                # Статистика сделок
+                winrate_emoji = "🟢" if winrate >= 50 else "🟡" if winrate >= 30 else "🔴"
+                avg_emoji = "🟢" if avg >= 0 else "🔴"
+                avg_sign = "+" if avg >= 0 else ""
+                
+                # Баланс (если paper trading)
+                bal_section = ""
+                if config.PAPER_TRADING:
+                    free_balance = self.bot.executor.paper_balance
+                    locked_margin = getattr(self.bot.executor, 'locked_margin', 0.0)
+                    equity = free_balance + locked_margin
+                    bal_section = (
+                        f"\n<b>💰 Баланс (Paper)</b>\n"
+                        f"💵 Свободно: <b>${free_balance:.2f}</b>\n"
+                        f"🔒 Заблокировано: <b>${locked_margin:.2f}</b>\n"
+                        f"📈 Equity: <b>${equity:.2f}</b>\n"
+                    )
                 
                 # WebSocket метрики (если доступны)
-                ws_info = ""
-                mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
+                ws_section = ""
                 if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
                     latency = getattr(self.bot.websocket_client, 'last_latency_ms', None)
                     if latency is not None:
-                        ws_info = f"\nWebSocket Latency: {latency:.1f}ms"
+                        latency_emoji = "🟢" if latency < 50 else "🟡" if latency < 100 else "🔴"
+                        ws_section = (
+                            f"\n<b>⚡ WebSocket</b>\n"
+                            f"{latency_emoji} Latency: <b>{latency:.1f}ms</b>\n"
+                        )
                 
                 # Z-Score метрики (если доступны)
-                zscore_info = ""
+                zscore_section = ""
                 if hasattr(self.bot, 'volume_spike_detector') and self.bot.volume_spike_detector:
-                    # Получаем текущие Z-Score для активных символов
                     zscores = getattr(self.bot.volume_spike_detector, 'current_zscores', {})
                     if zscores:
                         zscore_lines = []
-                        for sym, zscore in list(zscores.items())[:5]:  # Показываем топ-5
-                            zscore_lines.append(f"{sym}: {zscore:.2f}")
-                        zscore_info = f"\nZ-Score (топ-5): {', '.join(zscore_lines)}"
+                        for sym, zscore in sorted(zscores.items(), key=lambda x: x[1], reverse=True)[:5]:
+                            zscore_emoji = "🔥" if zscore > 3 else "⚡" if zscore > 2 else "📊"
+                            zscore_lines.append(f"{zscore_emoji} {sym.split(':')[0]}: <b>{zscore:.2f}</b>")
+                        if zscore_lines:
+                            zscore_section = (
+                                f"\n<b>📊 Z-Score (топ-5)</b>\n"
+                                + "\n".join(zscore_lines) + "\n"
+                            )
                 
+                # Формируем сообщение
                 msg = (
-                    f"📊 Статистика ({mode})\n"
-                    f"Сигналы: принято {sigs.get('accepted',0)}, отказано {sigs.get('rejected',0)}\n"
-                    f"Сделки: win {wins} / loss {losses} | winrate {winrate:.1f}%\n"
-                    f"Результаты: {trades}\n"
-                    f"Средний PnL: {avg:.2f}%\n"
-                    f"Открыто позиций: {open_cnt}\n"
-                    f"{bal_line}\n"
-                    f"Heartbeat: {hb}"
-                    f"{ws_info}"
-                    f"{zscore_info}"
+                    f"<b>📈 Статистика</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━\n"
+                    f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"{hb_status} <b>Heartbeat:</b> {hb_str}\n"
+                    f"\n"
+                    f"<b>📡 Сигналы</b>\n"
+                    f"✅ Принято: <b>{accepted}</b>\n"
+                    f"❌ Отклонено: <b>{rejected}</b>\n"
+                    f"📊 Всего: <b>{total_signals}</b>\n"
+                    f"📈 Принятие: <b>{accept_rate:.1f}%</b>\n"
+                    f"\n"
+                    f"<b>💼 Сделки</b>\n"
+                    f"✅ Win: <b>{wins}</b>\n"
+                    f"❌ Loss: <b>{losses}</b>\n"
+                    f"📊 Всего: <b>{total_trades}</b>\n"
+                    f"{winrate_emoji} Winrate: <b>{winrate:.1f}%</b>\n"
+                    f"{avg_emoji} Средний PnL: <b>{avg_sign}{avg:.2f}%</b>\n"
+                    f"📂 Открыто: <b>{open_cnt}</b>\n"
+                    f"{bal_section}"
+                    f"{ws_section}"
+                    f"{zscore_section}"
                 )
+                
                 await self.send(msg)
             except Exception as e:
                 if config.CONSOLE_LOG:
@@ -289,7 +408,7 @@ class TelegramController:
                     self.bot.storage.log_event("error", "tg_stats_failed", {"error": str(e)})
                 except Exception:
                     pass
-                await self.send("Не удалось получить статистику: хранилище недоступно")
+                await self.send("❌ Не удалось получить статистику: хранилище недоступно")
             return
         await self.send("Неизвестная команда. /help", keyboard=True)
 
@@ -346,7 +465,7 @@ class TelegramController:
         async with aiohttp.ClientSession() as session:
             self.session = session
             await self.send(
-                "🤖 Контроллер онлайн. Используйте /start /stop /status /positions /close /close_all",
+                "🤖 Контроллер онлайн. Используйте /start /stop /status /positions /stats /help",
                 keyboard=True
             )
             while True:
