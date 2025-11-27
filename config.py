@@ -114,7 +114,14 @@ PG_SSLMODE = os.getenv("PG_SSLMODE", "prefer")
 # ==========================================
 # 📡 WEBSOCKET ПАРАМЕТРЫ (v17)
 # ==========================================
-WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки на WebSocket (используется только если AUTO_RANK_SYMBOLS=False)
+# Символы для подписки на WebSocket (используется только если AUTO_RANK_SYMBOLS=False)
+# Можно задать через переменную окружения WEBSOCKET_SYMBOLS (через запятую)
+_env_websocket_symbols = os.getenv("WEBSOCKET_SYMBOLS")
+if _env_websocket_symbols:
+    WEBSOCKET_SYMBOLS = [s.strip() for s in _env_websocket_symbols.split(",") if s.strip()]
+else:
+    WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Значение по умолчанию
+
 SLIDING_WINDOW_SECONDS = 60  # Размер окна для расчета объемов (секунды)
 ZSCORE_WINDOW_SECONDS = 300  # Размер окна для истории Z-Score (секунды)
 ZSCORE_THRESHOLD = 3.0  # Порог Z-Score для сигнала
