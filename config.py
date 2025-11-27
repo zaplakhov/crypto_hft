@@ -46,7 +46,7 @@ CHECK_RSI = True
 CHECK_SPREAD = True
 CHECK_ORDERBOOK = True
 CHECK_PUMP = True
-CHECK_SUPPLY = False            # при желании включить CG
+CHECK_SUPPLY = True            # при желании включить CG
 
 # 3. Пороги
 RSI_LIMIT = 70
