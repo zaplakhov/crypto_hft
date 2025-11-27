@@ -184,7 +184,7 @@ class TradingEngine:
                     top_symbol = ""
                     for symbol in all_volumes.keys():
                         zscore = self.volume_spike_detector.get_zscore(symbol)
-                        if zscore > top_zscore:
+                        if zscore is not None and zscore > top_zscore:
                             top_zscore = zscore
                             top_symbol = symbol
                     
@@ -215,6 +215,10 @@ class TradingEngine:
                     # Проверить на всплеск
                     if self.volume_spike_detector.is_spike(symbol):
                         zscore = self.volume_spike_detector.get_zscore(symbol)
+                        
+                        # Проверка на None (на всякий случай)
+                        if zscore is None:
+                            continue
                         
                         # Получить текущую цену из orderbook или exchange
                         ob = self.orderbook_manager.get_or_create(symbol)
