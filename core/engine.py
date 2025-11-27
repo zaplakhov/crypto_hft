@@ -586,18 +586,35 @@ class TradingEngine:
         if config.CONSOLE_LOG:
             print(f"{Fore.GREEN}🤖 Авторанжирование включено: обновление каждые {interval_seconds // 60} минут, топ-{top_n} символов{Style.RESET_ALL}")
         
-        # Первая итерация: получаем начальный список символов с биржи
+        # Ждем подключения WebSocket перед первой подпиской
+        max_wait = 30  # максимум 30 секунд ожидания
+        waited = 0
         if config.CONSOLE_LOG:
-            print(f"{Fore.CYAN}📡 Получение начального списка символов с биржи...{Style.RESET_ALL}")
-        initial_symbols = await self._get_initial_symbols()
-        if initial_symbols and hasattr(self, 'websocket_client') and self.websocket_client:
-            # Обновляем подписки сразу при старте
-            await self.websocket_client.update_subscriptions(initial_symbols)
-            if config.CONSOLE_LOG:
-                print(f"{Fore.GREEN}✅ Начальная подписка: {len(initial_symbols)} символов{Style.RESET_ALL}")
-                print(f"{Fore.CYAN}   Символы: {', '.join([s.split(':')[0] for s in initial_symbols[:10]])}{'...' if len(initial_symbols) > 10 else ''}{Style.RESET_ALL}")
+            print(f"{Fore.CYAN}⏳ Ожидание подключения WebSocket для начальной подписки...{Style.RESET_ALL}")
+        while waited < max_wait:
+            if hasattr(self, 'websocket_client') and self.websocket_client and self.websocket_client.ws:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.GREEN}✅ WebSocket подключен, получаю начальный список символов{Style.RESET_ALL}")
+                break
+            await asyncio.sleep(1)
+            waited += 1
         
-        # Ждем накопления данных
+        if waited >= max_wait:
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ WebSocket не подключился за {max_wait} секунд, пропускаю начальную подписку{Style.RESET_ALL}")
+        else:
+            # Первая итерация: получаем начальный список символов с биржи
+            if config.CONSOLE_LOG:
+                print(f"{Fore.CYAN}📡 Получение начального списка символов с биржи...{Style.RESET_ALL}")
+            initial_symbols = await self._get_initial_symbols()
+            if initial_symbols and hasattr(self, 'websocket_client') and self.websocket_client:
+                # Обновляем подписки сразу при старте
+                await self.websocket_client.update_subscriptions(initial_symbols)
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.GREEN}✅ Начальная подписка: {len(initial_symbols)} символов{Style.RESET_ALL}")
+                    print(f"{Fore.CYAN}   Символы: {', '.join([s.split(':')[0] for s in initial_symbols[:10]])}{'...' if len(initial_symbols) > 10 else ''}{Style.RESET_ALL}")
+        
+        # Ждем накопления данных перед первым ранжированием
         await asyncio.sleep(60)  # 1 минута на накопление данных
         
         while True:
