@@ -680,6 +680,16 @@ class TradingEngine:
             if self.use_websocket:
                 # WebSocket режим
                 await self._init_websocket_mode()
+                
+                # Если авторанжирование включено, запускаем его ДО старта WebSocket
+                # чтобы он мог обновить список символов перед первым подключением
+                auto_rank_task = None
+                if getattr(config, 'AUTO_RANK_SYMBOLS', False):
+                    # Запускаем авторанжирование в фоне, но не ждем его завершения
+                    auto_rank_task = asyncio.create_task(self._auto_rank_loop())
+                    # Даем немного времени на получение начального списка символов
+                    await asyncio.sleep(2)
+                
                 ws_task = asyncio.create_task(self.websocket_client.start())
                 strategy_task = asyncio.create_task(self._websocket_strategy_loop())
                 
