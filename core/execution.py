@@ -168,15 +168,47 @@ class ExecutionEngine:
             
             pair_label = symbol.split(':')[0]
             chart_link = self.build_chart_link(symbol)
+            
+            # Расчеты риска и потенциала
+            risk_pct = plan.get('risk_pct', ((fill_entry - plan['stop_loss']) / fill_entry * 100))
+            risk_amount = stake * (risk_pct / 100)
+            reward_pct = ((plan['take_profit'] - fill_entry) / fill_entry * 100)
+            reward_amount = stake * (reward_pct / 100)
+            risk_reward_ratio = reward_pct / risk_pct if risk_pct > 0 else 0
+            
+            # Форматирование времени
+            from datetime import datetime
+            time_str = datetime.now().strftime("%H:%M:%S")
+            
             msg = (
-                f"📝 <b>Открыт paper-сделка: {pair_label}</b>\n"
-                f"🔹 Вход: {current_price}\n"
-                f"🛡 SL: {plan['stop_loss']:.4f}\n"
-                f"🎯 TP: {plan['take_profit']:.4f}\n"
-                f"📈 График: {chart_link}\n"
-                f"<i>Данные рынка реальные, деньги виртуальные.</i>"
+                f"<b>✅ Открыта позиция: {pair_label}</b>\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"💰 <b>Размер:</b> ${stake:.2f}\n"
+                f"📊 <b>Количество:</b> {qty:.6f} {pair_label.split('/')[0]}\n"
+                f"\n"
+                f"<b>💹 Цены</b>\n"
+                f"🎯 Entry: <code>{fill_entry:.6f}</code>\n"
+                f"🛡 SL: <code>{plan['stop_loss']:.6f}</code>\n"
+                f"🏁 TP: <code>{plan['take_profit']:.6f}</code>\n"
+                f"\n"
+                f"<b>📈 Риск/Награда</b>\n"
+                f"⚠️ Риск: <b>{risk_pct:.2f}%</b> (${risk_amount:.2f})\n"
+                f"🎁 Награда: <b>{reward_pct:.2f}%</b> (${reward_amount:.2f})\n"
+                f"⚖️ R:R: <b>1:{risk_reward_ratio:.2f}</b>\n"
+                f"\n"
+                f"⏰ <b>Время:</b> {time_str}\n"
+                f"📊 <b>Режим:</b> Paper Trading"
             )
-            await self.notifier.send_alert(msg)
+            
+            # Inline кнопки
+            inline_keyboard = [
+                [
+                    {"text": "📈 График", "url": chart_link},
+                    {"text": "📂 Позиции", "callback_data": "show_positions"}
+                ]
+            ]
+            
+            await self.notifier.send_alert(msg, inline_keyboard=inline_keyboard)
             return True
         else:
             # реал: проверяем баланс USDT
@@ -221,14 +253,59 @@ class ExecutionEngine:
             color = Fore.GREEN if "WIN" in result else Fore.RED
             print(f"\n{color}{result} {symbol}: {pnl_percent:.2f}% ({duration}s) | Баланс: {self.paper_balance:.2f}{Style.RESET_ALL}")
 
+        pair_label = symbol.split(':')[0]
+        entry_price = pos.get('entry', fill_entry)
+        
+        # Форматирование результата
+        result_emoji = "✅" if "WIN" in result else "❌" if "LOSS" in result else "⚠️"
+        pnl_emoji = "🟢" if pnl_percent >= 0 else "🔴"
+        pnl_sign = "+" if pnl_percent >= 0 else ""
+        
+        # Форматирование длительности
+        if duration < 60:
+            duration_str = f"{duration}с"
+        elif duration < 3600:
+            duration_str = f"{int(duration // 60)}м {int(duration % 60)}с"
+        else:
+            hours = int(duration // 3600)
+            minutes = int((duration % 3600) // 60)
+            duration_str = f"{hours}ч {minutes}м"
+        
+        # Расчет комиссий
+        fee_total = fee_open + fee_close
+        
+        # Форматирование времени
+        from datetime import datetime
+        time_str = datetime.now().strftime("%H:%M:%S")
+        
         msg = (
-            f"<b>{result} CLOSED: {symbol.split(':')[0]}</b>\n"
-            f"💵 PnL: <b>{pnl_percent:.2f}%</b>\n"
-            f"💰 Баланс: {self.paper_balance:.2f}\n"
-            f"⏱ Duration: {duration}s\n"
-            f"🚪 Exit: {current_price}"
+            f"<b>{result_emoji} Позиция закрыта: {pair_label}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"{pnl_emoji} <b>PnL: {pnl_sign}{pnl_percent:.2f}%</b> ({pnl_sign}${pnl_amount:.2f})\n"
+            f"\n"
+            f"<b>💹 Цены</b>\n"
+            f"🎯 Entry: <code>{entry_price:.6f}</code>\n"
+            f"🚪 Exit: <code>{current_price:.6f}</code>\n"
+            f"📊 Разница: <b>{pnl_sign}{((current_price - entry_price) / entry_price * 100):.2f}%</b>\n"
+            f"\n"
+            f"<b>💰 Финансы</b>\n"
+            f"💵 Размер: ${stake:.2f}\n"
+            f"💸 Комиссии: ${fee_total:.4f}\n"
+            f"💰 Баланс: <b>${self.paper_balance:.2f}</b>\n"
+            f"\n"
+            f"⏱ <b>Длительность:</b> {duration_str}\n"
+            f"⏰ <b>Время:</b> {time_str}\n"
+            f"📝 <b>Причина:</b> {reason_tag}"
         )
-        await self.notifier.send_alert(msg)
+        
+        # Inline кнопка для просмотра статистики
+        inline_keyboard = [
+            [
+                {"text": "📈 Статистика", "callback_data": "show_stats"}
+            ]
+        ]
+        
+        await self.notifier.send_alert(msg, inline_keyboard=inline_keyboard)
 
         self.storage.log_trade_close(
             symbol=symbol,

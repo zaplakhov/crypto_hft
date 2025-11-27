@@ -16,9 +16,9 @@ class TelegramNotifier:
     def __init__(self):
         self.token = config.TG_BOT_TOKEN
         self.chat_id = config.TG_CHAT_ID
-        self.base_url = f"https://api.telegram.org/bot{self.token}/sendMessage"
+        self.base_url = f"https://api.telegram.org/bot{self.token}"
 
-    async def send_alert(self, message):
+    async def send_alert(self, message, inline_keyboard=None):
         """Отправить алерт в Telegram."""
         if not self.token: 
             return
@@ -28,9 +28,11 @@ class TelegramNotifier:
             'parse_mode': 'HTML',
             'disable_web_page_preview': True
         }
+        if inline_keyboard:
+            payload['reply_markup'] = {'inline_keyboard': inline_keyboard}
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.post(self.base_url, json=payload) as response:
+                async with session.post(f"{self.base_url}/sendMessage", json=payload) as response:
                     pass
         except Exception:
             pass
@@ -437,6 +439,16 @@ class TelegramController:
                     await self.send(f"✅ Позиция {symbol} закрыта")
                 else:
                     await self.send(f"❌ Позиция {symbol} не найдена или нет цены")
+                return
+            
+            if callback_data == "show_positions":
+                # Показать позиции (вызываем команду /positions)
+                await self.handle_command("/positions")
+                return
+            
+            if callback_data == "show_stats":
+                # Показать статистику (вызываем команду /stats)
+                await self.handle_command("/stats")
                 return
         except Exception as e:
             if config.CONSOLE_LOG:
