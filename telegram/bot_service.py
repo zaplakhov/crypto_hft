@@ -365,15 +365,35 @@ class TelegramController:
                 # Z-Score метрики (если доступны)
                 zscore_section = ""
                 if hasattr(self.bot, 'volume_spike_detector') and self.bot.volume_spike_detector:
-                    zscores = getattr(self.bot.volume_spike_detector, 'current_zscores', {})
-                    if zscores:
+                    # Получаем все активные символы из sliding_window (если доступен)
+                    all_zscores = {}
+                    if hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
+                        import time
+                        current_time = time.time()
+                        all_volumes = self.bot.sliding_window.get_all_volumes(current_time)
+                        # Получаем Z-Score для всех активных символов
+                        for symbol in all_volumes.keys():
+                            zscore = self.bot.volume_spike_detector.get_zscore(symbol)
+                            if zscore is not None:
+                                all_zscores[symbol] = zscore
+                    else:
+                        # Fallback на current_zscores если sliding_window недоступен
+                        zscores = getattr(self.bot.volume_spike_detector, 'current_zscores', {})
+                        all_zscores = {sym: zscore for sym, zscore in zscores.items() if zscore is not None}
+                    
+                    if all_zscores:
                         zscore_lines = []
-                        for sym, zscore in sorted(zscores.items(), key=lambda x: x[1], reverse=True)[:5]:
+                        # Сортируем по убыванию Z-Score и берем топ-5
+                        sorted_zscores = sorted(all_zscores.items(), key=lambda x: x[1], reverse=True)[:5]
+                        for sym, zscore in sorted_zscores:
                             zscore_emoji = "🔥" if zscore > 3 else "⚡" if zscore > 2 else "📊"
                             zscore_lines.append(f"{zscore_emoji} {sym.split(':')[0]}: <b>{zscore:.2f}</b>")
                         if zscore_lines:
+                            # Динамический заголовок с реальным количеством
+                            count = len(zscore_lines)
+                            top_label = f"топ-{count}" if count < 5 else "топ-5"
                             zscore_section = (
-                                f"\n<b>📊 Z-Score (топ-5)</b>\n"
+                                f"\n<b>📊 Z-Score ({top_label})</b>\n"
                                 + "\n".join(zscore_lines) + "\n"
                             )
                 
