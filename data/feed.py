@@ -149,6 +149,9 @@ class BybitWebsocketClient:
                 self.ws = ws
                 await self._subscribe()
                 
+                # Отправить первый ping сразу для быстрого измерения latency
+                await self._ping()
+                
                 # Запуск ping задачи
                 ping_task = asyncio.create_task(self._ping_loop())
                 
