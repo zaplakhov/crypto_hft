@@ -478,14 +478,11 @@ class TradingEngine:
         for symbol in symbols_to_rank:
             # Получаем объем из sliding_window (может быть 0 для новых символов)
             volume = all_volumes.get(symbol, 0.0)
-            # Фильтры
-            if symbol in ignore_list:
-                continue
             
-            # Проверка минимального объема (24h)
+            # Проверка минимального объема (24h) - уже проверено выше, но для надежности
             ticker = tickers.get(symbol, {})
             quote_volume = ticker.get('quoteVolume', 0)
-            if quote_volume and quote_volume < min_volume:
+            if not quote_volume or quote_volume < min_volume:
                 continue
             
             # Метрики для ранжирования
@@ -591,9 +588,11 @@ class TradingEngine:
             print(f"{Fore.CYAN}📡 Получение начального списка символов с биржи...{Style.RESET_ALL}")
         initial_symbols = await self._get_initial_symbols()
         if initial_symbols and hasattr(self, 'websocket_client') and self.websocket_client:
+            # Обновляем подписки сразу при старте
             await self.websocket_client.update_subscriptions(initial_symbols)
             if config.CONSOLE_LOG:
                 print(f"{Fore.GREEN}✅ Начальная подписка: {len(initial_symbols)} символов{Style.RESET_ALL}")
+                print(f"{Fore.CYAN}   Символы: {', '.join([s.split(':')[0] for s in initial_symbols[:10]])}{'...' if len(initial_symbols) > 10 else ''}{Style.RESET_ALL}")
         
         # Ждем накопления данных
         await asyncio.sleep(60)  # 1 минута на накопление данных
