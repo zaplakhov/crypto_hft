@@ -283,6 +283,8 @@ python healthcheck.py
 
 Для запуска бота как системного сервиса создайте файл `/etc/systemd/system/crypto_hft.service`:
 
+**Вариант 1: Явное указание переменных окружения (рекомендуется)**
+
 ```ini
 [Unit]
 Description=Beast Bot v17.0 - Crypto HFT Trading Bot
@@ -294,6 +296,7 @@ User=your_user
 WorkingDirectory=/opt/crypto_hft
 Environment="PYTHONUNBUFFERED=1"
 Environment="USE_WEBSOCKET=1"
+EnvironmentFile=-/opt/crypto_hft/.env
 ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
 Restart=always
 RestartSec=5
@@ -301,6 +304,32 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 ```
+
+**Вариант 2: Загрузка из .env файла**
+
+```ini
+[Unit]
+Description=Beast Bot v17.0 - Crypto HFT Trading Bot
+After=network-online.target
+
+[Service]
+Type=simple
+User=your_user
+WorkingDirectory=/opt/crypto_hft
+Environment="PYTHONUNBUFFERED=1"
+EnvironmentFile=-/opt/crypto_hft/.env
+ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**Важно:** 
+- Префикс `-` перед путем к `.env` означает, что файл опционален (не будет ошибки, если файла нет)
+- Если используете `.env`, добавьте туда `USE_WEBSOCKET=1`
+- После изменения unit файла выполните: `sudo systemctl daemon-reload`
 
 **Управление сервисом:**
 
