@@ -365,28 +365,44 @@ class TelegramController:
                 # Z-Score метрики (если доступны)
                 zscore_section = ""
                 if hasattr(self.bot, 'volume_spike_detector') and self.bot.volume_spike_detector:
-                    # Получаем все активные символы из sliding_window (если доступен)
+                    # Получаем все символы из текущих подписок WebSocket (если доступен)
                     all_zscores = {}
-                    if hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
+                    symbols_to_check = []
+                    
+                    # Приоритет: символы из текущих подписок WebSocket
+                    if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
+                        symbols_to_check = getattr(self.bot.websocket_client, 'symbols', [])
+                    
+                    # Fallback: символы из sliding_window
+                    if not symbols_to_check and hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
                         current_time = time.time()
                         all_volumes = self.bot.sliding_window.get_all_volumes(current_time)
-                        # Получаем Z-Score для всех активных символов
-                        for symbol in all_volumes.keys():
-                            zscore = self.bot.volume_spike_detector.get_zscore(symbol)
-                            if zscore is not None:
-                                all_zscores[symbol] = zscore
-                    else:
-                        # Fallback на current_zscores если sliding_window недоступен
+                        symbols_to_check = list(all_volumes.keys())
+                    
+                    # Получаем Z-Score для всех символов
+                    for symbol in symbols_to_check:
+                        zscore = self.bot.volume_spike_detector.get_zscore(symbol)
+                        # Включаем все символы, даже если Z-Score еще не рассчитан (показываем 0.00)
+                        all_zscores[symbol] = zscore if zscore is not None else 0.0
+                    
+                    # Если нет символов из подписок, используем current_zscores как fallback
+                    if not all_zscores:
                         zscores = getattr(self.bot.volume_spike_detector, 'current_zscores', {})
-                        all_zscores = {sym: zscore for sym, zscore in zscores.items() if zscore is not None}
+                        all_zscores = {sym: (zscore if zscore is not None else 0.0) for sym, zscore in zscores.items()}
                     
                     if all_zscores:
                         zscore_lines = []
-                        # Сортируем по убыванию Z-Score и берем топ-5
-                        sorted_zscores = sorted(all_zscores.items(), key=lambda x: x[1], reverse=True)[:5]
+                        # Сортируем по убыванию Z-Score (по модулю для отрицательных) и берем топ-5
+                        sorted_zscores = sorted(all_zscores.items(), key=lambda x: abs(x[1]), reverse=True)[:5]
                         for sym, zscore in sorted_zscores:
-                            zscore_emoji = "🔥" if zscore > 3 else "⚡" if zscore > 2 else "📊"
-                            zscore_lines.append(f"{zscore_emoji} {sym.split(':')[0]}: <b>{zscore:.2f}</b>")
+                            if zscore == 0.0:
+                                # Если Z-Score еще не рассчитан, показываем серым
+                                zscore_emoji = "⚪"
+                                zscore_display = "0.00"
+                            else:
+                                zscore_emoji = "🔥" if zscore > 3 else "⚡" if zscore > 2 else "📊"
+                                zscore_display = f"{zscore:.2f}"
+                            zscore_lines.append(f"{zscore_emoji} {sym.split(':')[0]}: <b>{zscore_display}</b>")
                         if zscore_lines:
                             # Динамический заголовок с реальным количеством
                             count = len(zscore_lines)
