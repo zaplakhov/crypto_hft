@@ -89,12 +89,53 @@ class PGStorage:
                 exit DOUBLE PRECISION,
                 sl DOUBLE PRECISION,
                 tp DOUBLE PRECISION,
+                tp1 DOUBLE PRECISION,
+                tp2 DOUBLE PRECISION,
+                sl_after_tp1 DOUBLE PRECISION,
+                entry_quality DOUBLE PRECISION,
+                plan_mode TEXT,
+                tp1_taken INTEGER,
+                tp2_taken INTEGER,
+                exit_reason_detail TEXT,
                 pnl_pct DOUBLE PRECISION,
                 result TEXT,
                 duration_sec INTEGER,
                 mode TEXT,
                 reason TEXT
             )""")
+            # Миграция: добавляем новые колонки если их нет
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp1 DOUBLE PRECISION")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp2 DOUBLE PRECISION")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS sl_after_tp1 DOUBLE PRECISION")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS entry_quality DOUBLE PRECISION")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS plan_mode TEXT")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp1_taken INTEGER")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp2_taken INTEGER")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS exit_reason_detail TEXT")
+            except:
+                pass
             cur.execute("""
             CREATE TABLE IF NOT EXISTS logs (
                 id SERIAL PRIMARY KEY,
@@ -169,22 +210,29 @@ class PGStorage:
         self._with_retry(_do)
 
     def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
-                       tp: float, mode: str = "paper", reason: str = ""):
+                       tp: Optional[float] = None, tp1: Optional[float] = None,
+                       tp2: Optional[float] = None, sl_after_tp1: Optional[float] = None,
+                       entry_quality: Optional[float] = None, plan_mode: Optional[str] = None,
+                       mode: str = "paper", reason: str = ""):
         def _do(cur):
             try:
                 cur.execute(
-                    """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+                    """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2, 
+                       sl_after_tp1, entry_quality, plan_mode, mode, reason)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (utc_now_iso(), symbol, side, entry, sl, tp, tp1, tp2, 
+                     sl_after_tp1, entry_quality, plan_mode, mode, reason)
                 )
             except Exception as e:
                 if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
                     try:
                         cur.execute("SELECT setval('trades_id_seq', (SELECT MAX(id) FROM trades), true)")
                         cur.execute(
-                            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                            (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+                            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2, 
+                               sl_after_tp1, entry_quality, plan_mode, mode, reason)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                            (utc_now_iso(), symbol, side, entry, sl, tp, tp1, tp2, 
+                             sl_after_tp1, entry_quality, plan_mode, mode, reason)
                         )
                     except Exception:
                         pass
@@ -194,22 +242,32 @@ class PGStorage:
 
     def log_trade_close(self, symbol: str, entry: float, exit_price: float,
                         pnl_pct: float, result: str, duration_sec: int,
+                        tp1_taken: Optional[bool] = None, tp2_taken: Optional[bool] = None,
+                        exit_reason_detail: Optional[str] = None,
                         mode: str = "paper", reason: str = ""):
         def _do(cur):
             try:
                 cur.execute(
-                    """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+                    """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, 
+                       duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec,
+                     int(tp1_taken) if tp1_taken is not None else None,
+                     int(tp2_taken) if tp2_taken is not None else None,
+                     exit_reason_detail, mode, reason)
                 )
             except Exception as e:
                 if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
                     try:
                         cur.execute("SELECT setval('trades_id_seq', (SELECT MAX(id) FROM trades), true)")
                         cur.execute(
-                            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+                            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, 
+                               duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec,
+                             int(tp1_taken) if tp1_taken is not None else None,
+                             int(tp2_taken) if tp2_taken is not None else None,
+                             exit_reason_detail, mode, reason)
                         )
                     except Exception:
                         pass

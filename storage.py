@@ -49,6 +49,14 @@ class Storage:
             exit REAL,
             sl REAL,
             tp REAL,
+            tp1 REAL,
+            tp2 REAL,
+            sl_after_tp1 REAL,
+            entry_quality REAL,
+            plan_mode TEXT,
+            tp1_taken INTEGER,
+            tp2_taken INTEGER,
+            exit_reason_detail TEXT,
             pnl_pct REAL,
             result TEXT,
             duration_sec INTEGER,
@@ -56,6 +64,39 @@ class Storage:
             reason TEXT
         )
         """)
+        # Миграция: добавляем новые колонки если их нет
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN tp1 REAL")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN tp2 REAL")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN sl_after_tp1 REAL")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN entry_quality REAL")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN plan_mode TEXT")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN tp1_taken INTEGER")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN tp2_taken INTEGER")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN exit_reason_detail TEXT")
+        except:
+            pass
         self.conn.execute("""
         CREATE TABLE IF NOT EXISTS logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,21 +141,32 @@ class Storage:
         self.conn.commit()
 
     def log_trade_open(self, symbol: str, side: str, entry: float, sl: float,
-                       tp: float, mode: str = "paper", reason: str = ""):
+                       tp: Optional[float] = None, tp1: Optional[float] = None,
+                       tp2: Optional[float] = None, sl_after_tp1: Optional[float] = None,
+                       entry_quality: Optional[float] = None, plan_mode: Optional[str] = None,
+                       mode: str = "paper", reason: str = ""):
         self.conn.execute(
-            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, mode, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (utc_now_iso(), symbol, side, entry, sl, tp, mode, reason)
+            """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2, 
+               sl_after_tp1, entry_quality, plan_mode, mode, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, side, entry, sl, tp, tp1, tp2, 
+             sl_after_tp1, entry_quality, plan_mode, mode, reason)
         )
         self.conn.commit()
 
     def log_trade_close(self, symbol: str, entry: float, exit_price: float,
                         pnl_pct: float, result: str, duration_sec: int,
+                        tp1_taken: Optional[bool] = None, tp2_taken: Optional[bool] = None,
+                        exit_reason_detail: Optional[str] = None,
                         mode: str = "paper", reason: str = ""):
         self.conn.execute(
-            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, duration_sec, mode, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec, mode, reason)
+            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, 
+               duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec,
+             int(tp1_taken) if tp1_taken is not None else None,
+             int(tp2_taken) if tp2_taken is not None else None,
+             exit_reason_detail, mode, reason)
         )
         self.conn.commit()
 

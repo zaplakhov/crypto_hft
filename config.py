@@ -162,3 +162,35 @@ SPIKE_CLUSTER_ENABLED = env_flag("SPIKE_CLUSTER_ENABLED", True)  # Включи�
 SPIKE_CLUSTER_MIN_SPIKES = int(os.getenv("SPIKE_CLUSTER_MIN_SPIKES", "2"))  # Минимум всплесков для кластера
 SPIKE_CLUSTER_WINDOW_SECONDS = int(os.getenv("SPIKE_CLUSTER_WINDOW_SECONDS", "300"))  # Окно кластеризации (секунды, 5 минут)
 SPIKE_WITH_OBI_IMPROVEMENT_ENABLED = env_flag("SPIKE_WITH_OBI_IMPROVEMENT_ENABLED", True)  # Разрешить одиночный всплеск при улучшении OBI
+
+# ==========================================
+# 🎯 ENTRY OPTIMIZATION (Phase 2)
+# ==========================================
+PULLBACK_ENTRY_ENABLED = env_flag("PULLBACK_ENTRY_ENABLED", True)  # Включить режим ожидания pullback
+PULLBACK_TIMEFRAME = os.getenv("PULLBACK_TIMEFRAME", "1m")  # Таймфрейм для pullback (1m или 3m)
+PULLBACK_EMA_PERIOD = int(os.getenv("PULLBACK_EMA_PERIOD", "20"))  # Период EMA для pullback
+PULLBACK_TIMEOUT_SECONDS = int(os.getenv("PULLBACK_TIMEOUT_SECONDS", "60"))  # Максимальное время ожидания pullback (секунды)
+PULLBACK_MAX_DISTANCE_PCT = float(os.getenv("PULLBACK_MAX_DISTANCE_PCT", "0.5"))  # Максимальное расстояние от EMA для входа (%)
+ENTRY_QUALITY_THRESHOLD = float(os.getenv("ENTRY_QUALITY_THRESHOLD", "0.7"))  # Минимальное качество входа (0-1)
+ENTRY_QUALITY_STAKE_REDUCTION = env_flag("ENTRY_QUALITY_STAKE_REDUCTION", True)  # Уменьшать stake при плохом качестве входа
+
+# ==========================================
+# 📐 STRUCTURAL TP/SL (Phase 2)
+# ==========================================
+STRUCTURAL_PLAN_ENABLED = env_flag("STRUCTURAL_PLAN_ENABLED", True)  # Использовать структурный план вместо ATR
+STRUCTURAL_PLAN_MODE = os.getenv("STRUCTURAL_PLAN_MODE", "hybrid")  # Режим плана: 'atr', 'structural', 'hybrid'
+SWING_LOOKBACK = int(os.getenv("SWING_LOOKBACK", "50"))  # Количество свечей для поиска swing levels
+SWING_PERIOD = int(os.getenv("SWING_PERIOD", "3"))  # Период для определения swing (3 свечи)
+VOLUME_LEVELS_COUNT = int(os.getenv("VOLUME_LEVELS_COUNT", "5"))  # Количество уровней объема для анализа
+MIN_STRUCTURAL_RR = float(os.getenv("MIN_STRUCTURAL_RR", "1.5"))  # Минимальный R:R для структурного плана
+RECENT_EXTREMES_LOOKBACK = int(os.getenv("RECENT_EXTREMES_LOOKBACK", "20"))  # Количество свечей для recent high/low
+
+# ==========================================
+# 🎯 MULTI-TP EXIT (Phase 2)
+# ==========================================
+MULTI_TP_ENABLED = env_flag("MULTI_TP_ENABLED", True)  # Включить многоступенчатый выход
+TP1_SIZE = float(os.getenv("TP1_SIZE", "0.5"))  # Доля позиции для TP1 (50%)
+TP2_SIZE = float(os.getenv("TP2_SIZE", "0.5"))  # Доля позиции для TP2 (50% от остатка после TP1)
+TP1_ATR_MULTIPLIER = float(os.getenv("TP1_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для TP1
+TP2_ATR_MULTIPLIER = float(os.getenv("TP2_ATR_MULTIPLIER", "2.5"))  # Множитель ATR для TP2
+SL_AFTER_TP1_PCT = float(os.getenv("SL_AFTER_TP1_PCT", "0.3"))  # Процент прибыли для SL после TP1 (от entry)

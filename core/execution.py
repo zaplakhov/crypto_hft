@@ -6,6 +6,7 @@ import time
 import config
 from colorama import Fore, Style
 from core.logger import print
+from strategies.entry_optimizer import EntryOptimizer
 
 
 class ExecutionQueue:
@@ -63,6 +64,7 @@ class ExecutionEngine:
         self.paper_balance = config.PAPER_START_BALANCE
         self.locked_margin = 0.0  # сколько забронировано под открытые бумажные позиции
         self.execution_queue = ExecutionQueue(self)
+        self.entry_optimizer = EntryOptimizer(exchange) if getattr(config, 'PULLBACK_ENTRY_ENABLED', True) else None
 
     def build_chart_link(self, symbol):
         base = symbol.split('/')[0].replace('.', '')
@@ -111,7 +113,35 @@ class ExecutionEngine:
                 if config.CONSOLE_LOG: 
                     print(f"{Fore.YELLOW}⚠️ Баланс исчерпан{Style.RESET_ALL}")
                 return False
-            risk_fraction = (current_price - plan['stop_loss']) / current_price
+            
+            # Оптимизация точки входа через pullback (если включено)
+            entry_price = current_price
+            entry_quality = 1.0
+            ideal_price = current_price
+            
+            if self.entry_optimizer and getattr(config, 'PULLBACK_ENTRY_ENABLED', True):
+                try:
+                    ideal_price = current_price
+                    optimized_price = await self.entry_optimizer.wait_for_pullback_entry(
+                        symbol=symbol,
+                        ideal_price=ideal_price,
+                        current_price=current_price,
+                        timeout_seconds=getattr(config, 'PULLBACK_TIMEOUT_SECONDS', 60),
+                        timeframe=getattr(config, 'PULLBACK_TIMEFRAME', '1m'),
+                        ema_period=getattr(config, 'PULLBACK_EMA_PERIOD', 20)
+                    )
+                    
+                    if optimized_price:
+                        entry_price = optimized_price
+                        entry_quality = self.entry_optimizer.calculate_entry_quality(
+                            ideal_price, entry_price
+                        )
+                except Exception as e:
+                    if config.CONSOLE_LOG:
+                        print(f"{Fore.YELLOW}⚠️ Ошибка оптимизации входа: {e}{Style.RESET_ALL}")
+                    # Продолжаем с текущей ценой
+            
+            risk_fraction = (entry_price - plan['stop_loss']) / entry_price
             if risk_fraction <= 0:
                 if config.CONSOLE_LOG: 
                     print(f"{Fore.YELLOW}⚠️ Невалидный SL (ниже/равно входу){Style.RESET_ALL}")
@@ -120,6 +150,16 @@ class ExecutionEngine:
             position_cap = equity * config.POSITION_SIZE_PCT
             stake_by_risk = target_risk_value / risk_fraction
             stake = min(position_cap, stake_by_risk, free_cash)
+            
+            # Динамический пересчет stake на основе качества входа
+            if getattr(config, 'ENTRY_QUALITY_STAKE_REDUCTION', True):
+                entry_quality_threshold = getattr(config, 'ENTRY_QUALITY_THRESHOLD', 0.7)
+                if entry_quality < entry_quality_threshold:
+                    # Уменьшаем stake пропорционально качеству
+                    stake = stake * entry_quality
+                    if config.CONSOLE_LOG:
+                        print(f"{Fore.CYAN}ℹ️ Снижен stake из-за качества входа: {entry_quality:.2f}{Style.RESET_ALL}")
+            
             if stake <= 0:
                 if config.CONSOLE_LOG: 
                     print(f"{Fore.YELLOW}⚠️ Ставка получилась нулевой{Style.RESET_ALL}")
@@ -137,31 +177,55 @@ class ExecutionEngine:
             self.paper_balance -= stake
             self.locked_margin += stake
             # симулируем проскальзывание и фактическую цену входа
-            fill_entry = current_price * (1 + config.SLIPPAGE_PCT / 100)
+            fill_entry = entry_price * (1 + config.SLIPPAGE_PCT / 100)
             qty = stake / fill_entry
+            # Поддержка многоступенчатого TP
+            tp1 = plan.get('tp1')
+            tp2 = plan.get('tp2')
+            tp1_size = plan.get('tp1_size', 0.5)
+            tp2_size = plan.get('tp2_size', 0.5)
+            sl_after_tp1 = plan.get('sl_after_tp1')
+            
+            # Если нет TP1/TP2, используем обычный TP
+            if not tp1:
+                tp1 = plan.get('take_profit')
+            
             self.paper_positions[symbol] = {
                 'entry': fill_entry,
-                'tp': plan['take_profit'],
+                'tp': plan.get('take_profit'),  # Основной TP (для обратной совместимости)
+                'tp1': tp1,
+                'tp2': tp2,
+                'tp1_size': tp1_size,
+                'tp2_size': tp2_size,
+                'tp1_taken': False,
+                'tp2_taken': False,
+                'sl_after_tp1': sl_after_tp1,
                 'sl': plan['stop_loss'],
                 'start_time': time.time(),
                 'symbol': symbol,
-                'peak': current_price,  # для трейлинга (по рыночной цене)
+                'peak': entry_price,  # для трейлинга (по рыночной цене)
                 'stake': stake,
                 'risk_amount': risk_amount_new,
                 'fill_entry': fill_entry,
                 'qty': qty,
-                'tp1_taken': False
+                'entry_quality': entry_quality,
+                'plan_mode': plan.get('plan_mode', 'atr')
             }
             
             if config.CONSOLE_LOG:
-                print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {current_price} (stake ${stake:.2f}){Style.RESET_ALL}")
+                print(f"{Fore.MAGENTA}📝 Бумажная покупка: {symbol} @ {entry_price} (stake ${stake:.2f}, quality {entry_quality:.2f}){Style.RESET_ALL}")
 
             self.storage.log_trade_open(
                 symbol=symbol,
                 side="buy",
-                entry=current_price,
+                entry=entry_price,
                 sl=plan['stop_loss'],
-                tp=plan['take_profit'],
+                tp=plan.get('take_profit'),
+                tp1=plan.get('tp1'),
+                tp2=plan.get('tp2'),
+                sl_after_tp1=plan.get('sl_after_tp1'),
+                entry_quality=entry_quality,
+                plan_mode=plan.get('plan_mode', 'atr'),
                 mode="paper",
                 reason="signal_accepted"
             )
@@ -307,6 +371,15 @@ class ExecutionEngine:
         
         await self.notifier.send_alert(msg, inline_keyboard=inline_keyboard)
 
+        # Определяем детали выхода
+        tp1_taken = pos.get('tp1_taken', False)
+        tp2_taken = pos.get('tp2_taken', False)
+        exit_reason_detail = reason_tag
+        if tp1_taken:
+            exit_reason_detail += " (TP1 taken)"
+        if tp2_taken:
+            exit_reason_detail += " (TP2 taken)"
+        
         self.storage.log_trade_close(
             symbol=symbol,
             entry=pos['entry'],
@@ -315,7 +388,10 @@ class ExecutionEngine:
             result=result,
             duration_sec=duration,
             mode="paper",
-            reason=reason_tag
+            reason=reason_tag,
+            tp1_taken=tp1_taken,
+            tp2_taken=tp2_taken,
+            exit_reason_detail=exit_reason_detail
         )
 
         del self.paper_positions[symbol]
@@ -348,17 +424,62 @@ class ExecutionEngine:
             if config.BREAKEVEN_AFTER_PCT > 0 and pnl_pct_live >= config.BREAKEVEN_AFTER_PCT and pos['sl'] < pos['entry']:
                 pos['sl'] = pos['entry']
 
-            # частичная фиксация
-            if config.PARTIAL_TP_PCT > 0 and (not pos.get('tp1_taken')) and pnl_pct_live >= config.PARTIAL_TP_PCT:
+            # Многоступенчатый выход: проверка TP1
+            tp1 = pos.get('tp1')
+            tp2 = pos.get('tp2')
+            tp1_taken = pos.get('tp1_taken', False)
+            tp2_taken = pos.get('tp2_taken', False)
+            
+            # Проверка TP1
+            if tp1 and not tp1_taken and current_price >= tp1:
+                tp1_size = pos.get('tp1_size', 0.5)
+                pnl_realized = self._realize_partial(pos, current_price, tp1_size)
+                pos['tp1_taken'] = True
+                
+                # Поднимаем SL после TP1
+                sl_after_tp1 = pos.get('sl_after_tp1')
+                if sl_after_tp1:
+                    pos['sl'] = sl_after_tp1
+                    # Пересчитываем risk_amount для оставшейся позиции
+                    remaining_stake = pos.get('stake', 0)
+                    entry_price = pos.get('entry', current_price)
+                    if entry_price > 0:
+                        risk_fraction = max(0.0, (entry_price - pos['sl']) / entry_price)
+                        pos['risk_amount'] = remaining_stake * risk_fraction
+                
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}ℹ️ TP1 взят {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
+            
+            # Проверка TP2
+            if tp2 and not tp2_taken and current_price >= tp2:
+                tp2_size = pos.get('tp2_size', 0.5)
+                pnl_realized = self._realize_partial(pos, current_price, tp2_size)
+                pos['tp2_taken'] = True
+                
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}ℹ️ TP2 взят {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
+            
+            # Старая логика частичной фиксации (для обратной совместимости)
+            if config.PARTIAL_TP_PCT > 0 and (not tp1) and (not pos.get('tp1_taken')) and pnl_pct_live >= config.PARTIAL_TP_PCT:
                 pnl_realized = self._realize_partial(pos, current_price, config.PARTIAL_TP_SIZE)
                 pos['tp1_taken'] = True
                 if config.CONSOLE_LOG:
                     print(f"{Fore.CYAN}ℹ️ Частичный выход {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
 
-            if current_price >= pos['tp']:
-                await self._finalize_position(symbol, pos['tp'], "✅ WIN (TP)", "tp")
-            elif current_price <= pos['sl']:
-                await self._finalize_position(symbol, pos['sl'], "❌ LOSS (SL)", "sl")
+            # Определяем текущий SL (может быть обновлен после TP1)
+            current_sl = pos.get('sl', pos.get('stop_loss', 0))
+            
+            # Проверка основного TP (если TP1/TP2 не используются или уже взяты)
+            main_tp = pos.get('tp')
+            if main_tp and current_price >= main_tp:
+                # Если есть остаток позиции после TP1/TP2, закрываем его
+                if pos.get('stake', 0) > 0:
+                    await self._finalize_position(symbol, main_tp, "✅ WIN (TP)", "tp")
+                else:
+                    # Позиция уже полностью закрыта через TP1/TP2
+                    pass
+            elif current_price <= current_sl:
+                await self._finalize_position(symbol, current_sl, "❌ LOSS (SL)", "sl")
             else:
                 # тайм-аут
                 if config.TIMEOUT_MINUTES > 0:

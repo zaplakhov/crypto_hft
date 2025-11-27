@@ -13,6 +13,7 @@ from strategies.analyzer import ManualTA
 from core.risk_manager import RiskManager
 from data.orderbook import OrderBookManager
 from strategies.market_regime import MarketRegimeDetector
+from strategies.structural_levels import StructuralLevelsDetector
 
 
 class SupplyMonitor:
@@ -373,8 +374,37 @@ class SignalProcessor:
             elif volatility_regime == 'LOW_VOLATILITY':
                 atr_multiplier = getattr(config, 'LOW_VOL_ATR_MULTIPLIER', 2.0)
 
-        # Расчет торгового плана с адаптивным ATR multiplier
-        plan = RiskManager.calculate_trade_plan(price, atr, atr_multiplier=atr_multiplier)
+        # Определение структурных уровней (если включено)
+        structural_levels = None
+        plan_mode = 'atr'
+        multi_tp = False
+        
+        if getattr(config, 'STRUCTURAL_PLAN_ENABLED', True):
+            try:
+                structural_levels = StructuralLevelsDetector.get_all_levels(
+                    df,
+                    lookback=getattr(config, 'SWING_LOOKBACK', 50),
+                    swing_period=getattr(config, 'SWING_PERIOD', 3),
+                    num_volume_levels=getattr(config, 'VOLUME_LEVELS_COUNT', 5)
+                )
+                plan_mode = getattr(config, 'STRUCTURAL_PLAN_MODE', 'hybrid')
+            except Exception:
+                # Если ошибка при определении структурных уровней, используем ATR
+                structural_levels = None
+                plan_mode = 'atr'
+        
+        # Определение использования многоступенчатого TP
+        multi_tp = getattr(config, 'MULTI_TP_ENABLED', True)
+
+        # Расчет торгового плана с адаптивным ATR multiplier и структурными уровнями
+        plan = RiskManager.calculate_trade_plan(
+            price, 
+            atr, 
+            atr_multiplier=atr_multiplier,
+            plan_mode=plan_mode,
+            structural_levels=structural_levels,
+            multi_tp=multi_tp
+        )
 
         return {
             'price': price,
@@ -384,6 +414,7 @@ class SignalProcessor:
             'spread': spread,
             'plan': plan,
             'market_regime': market_regime.get('regime', 'UNKNOWN') if market_regime else 'UNKNOWN',
-            'trend_data': trend_data
+            'trend_data': trend_data,
+            'structural_levels': structural_levels
         }, "OK"
 
