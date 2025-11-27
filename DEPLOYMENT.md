@@ -31,6 +31,11 @@ EnvironmentFile=-/opt/crypto_hft/.env
 ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
 Restart=always
 RestartSec=5
+```
+
+**ВАЖНО:** Убедитесь, что путь к Python правильный:
+- Правильно: `/opt/crypto_hft/venv/bin/python` (без точки)
+- Неправильно: `/opt/crypto_hft/.venv/bin/python` (с точкой - это другое окружение!)
 
 [Install]
 WantedBy=multi-user.target
@@ -121,22 +126,47 @@ sgupdate
 
 **Причина:** Библиотека `websockets` не установлена в виртуальном окружении, которое использует systemd.
 
-**Решение:**
+**ВАЖНО:** Проверьте, какой путь к venv указан в systemd unit файле:
+
+```bash
+sudo systemctl show crypto_hft.service | grep ExecStart
+```
+
+Если показывает `.venv` (с точкой), а у вас `venv` (без точки) - это разные окружения!
+
+**Решение 1: Исправить systemd unit файл (рекомендуется)**
+
+Отредактируйте `/etc/systemd/system/crypto_hft.service` и убедитесь, что путь правильный:
+
+```ini
+ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
+```
+
+Не `.venv`, а `venv`!
+
+После изменения:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart crypto_hft.service
+```
+
+**Решение 2: Установить в правильное окружение**
+
+Если systemd использует `.venv`, установите туда:
 
 ```bash
 cd /opt/crypto_hft
 
-# ВАЖНО: Используйте полный путь к pip из venv, чтобы установить в правильное окружение
-/opt/crypto_hft/venv/bin/pip install websockets
+# Установить в .venv (если systemd использует его)
+/opt/crypto_hft/.venv/bin/pip install websockets
+/opt/crypto_hft/.venv/bin/pip install -r requirements.txt
 
-# Или установить все зависимости заново
+# Или установить в venv (если исправили unit файл)
+/opt/crypto_hft/venv/bin/pip install websockets
 /opt/crypto_hft/venv/bin/pip install -r requirements.txt
 
-# Проверить установку (используя Python из venv)
+# Проверить установку
 /opt/crypto_hft/venv/bin/python -c "import websockets; print('OK')"
-
-# Проверить, что systemd использует правильный Python
-sudo systemctl show crypto_hft.service | grep ExecStart
 ```
 
 **Альтернативный способ (если venv активирован):**
