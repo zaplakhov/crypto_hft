@@ -96,6 +96,12 @@ PG_DSN=postgres://user:pass@host:port/db
 # Дополнительные опции
 USE_WEBSOCKET=0  # 1 для WebSocket режима (v17)
 RESET_STATS_ON_START=0  # 1 для очистки статистики при запуске
+
+# Авторанжирование символов (требует USE_WEBSOCKET=1)
+AUTO_RANK_SYMBOLS=0  # 1 для включения авторанжирования
+AUTO_RANK_INTERVAL_MINUTES=30  # Интервал обновления (минуты)
+AUTO_RANK_TOP_N=20  # Количество топовых символов
+AUTO_RANK_MIN_VOLUME_USDT=1000000  # Минимальный объем ($)
 ```
 
 ### 3. Конфигурация
@@ -143,10 +149,16 @@ PARTIAL_TP_SIZE = 0.5     # Размер частичной фиксации (50
 TIMEOUT_MINUTES = 45      # Тайм-аут позиции (минуты)
 
 # WebSocket параметры (v17)
-WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки
+WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки (используется только если AUTO_RANK_SYMBOLS=False)
 SLIDING_WINDOW_SECONDS = 60   # Размер окна для объёмов (сек)
 ZSCORE_WINDOW_SECONDS = 300   # Размер окна для Z-Score (сек)
 ZSCORE_THRESHOLD = 3.0        # Порог Z-Score для сигнала
+
+# Автоматическое ранжирование символов (v17.1)
+AUTO_RANK_SYMBOLS = False     # Включить авторанжирование символов
+AUTO_RANK_INTERVAL_MINUTES = 30  # Интервал обновления ранга (минуты)
+AUTO_RANK_TOP_N = 20         # Количество топовых символов для подписки
+AUTO_RANK_MIN_VOLUME_USDT = 1000000  # Минимальный 24h объем для включения ($)
 ```
 
 ### 4. Запуск
