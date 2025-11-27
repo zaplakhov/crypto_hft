@@ -7,7 +7,7 @@
 ```bash
 alias sgupdate='cd /opt/crypto_hft && git pull --rebase origin main && sudo systemctl restart crypto_hft.service'
 alias sglog='journalctl -u crypto_hft.service -f -o cat'
-alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | rg --line-buffered -v 'Шум'"
+alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -v '📡 WebSocket Dashboard'"
 ```
 
 ## Настройка systemd сервиса
@@ -228,8 +228,11 @@ sudo systemctl show crypto_hft.service | grep Environment
 # Все логи
 sglog
 
-# Без шума
+# Без шума (без периодического дашборда)
 sglog_nonoise
+
+# Или с дополнительными фильтрами (только важные события)
+journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -v -E '(📡 WebSocket Dashboard|🔍 WS:)'
 
 # Последние 100 строк
 sudo journalctl -u crypto_hft.service -n 100
