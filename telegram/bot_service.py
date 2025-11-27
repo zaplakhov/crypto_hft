@@ -93,7 +93,8 @@ class TelegramController:
                 if config.PAPER_TRADING 
                 else "Режим: REAL (баланс по бирже)"
             )
-            mode_line = "Режим: WebSocket" if getattr(config, "USE_WEBSOCKET", False) else "Режим: REST"
+            # Проверяем реальный режим из движка
+            mode_line = "Режим: WebSocket" if getattr(self.bot, 'use_websocket', False) else "Режим: REST"
             await self.send(
                 f"{status}\n{bal_line}\nОткрыто бумажных позиций: {len(self.bot.executor.paper_positions)}\n{mode_line}",
                 keyboard=True
@@ -162,13 +163,11 @@ class TelegramController:
                 
                 # WebSocket метрики (если доступны)
                 ws_info = ""
+                mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
                 if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
                     latency = getattr(self.bot.websocket_client, 'last_latency_ms', None)
                     if latency is not None:
                         ws_info = f"\nWebSocket Latency: {latency:.1f}ms"
-                    mode = "WebSocket"
-                else:
-                    mode = "REST"
                 
                 # Z-Score метрики (если доступны)
                 zscore_info = ""
