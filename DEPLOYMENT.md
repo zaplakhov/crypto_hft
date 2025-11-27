@@ -91,13 +91,16 @@ git pull --rebase origin main
 source venv/bin/activate
 pip install -r requirements.txt --upgrade
 
-# 5. Проверить конфигурацию systemd (если нужно)
+# 5. Проверить установку websockets (для WebSocket режима)
+pip show websockets || pip install websockets
+
+# 6. Проверить конфигурацию systemd (если нужно)
 sudo systemctl daemon-reload
 
-# 6. Запустить сервис
+# 7. Запустить сервис
 sudo systemctl start crypto_hft.service
 
-# 7. Проверить статус
+# 8. Проверить статус
 sudo systemctl status crypto_hft.service
 ```
 
@@ -113,6 +116,29 @@ sgupdate
 ```
 
 ## Решение проблем
+
+### Ошибка "No module named 'websockets'"
+
+**Причина:** Библиотека `websockets` не установлена в виртуальном окружении.
+
+**Решение:**
+
+```bash
+cd /opt/crypto_hft
+source venv/bin/activate
+pip install websockets
+
+# Или установить все зависимости заново
+pip install -r requirements.txt
+
+# Проверить установку
+pip show websockets
+```
+
+После установки перезапустите сервис:
+```bash
+sudo systemctl restart crypto_hft.service
+```
 
 ### Бот запускается в REST режиме вместо WebSocket
 
