@@ -114,8 +114,14 @@ PG_SSLMODE = os.getenv("PG_SSLMODE", "prefer")
 # ==========================================
 # 📡 WEBSOCKET ПАРАМЕТРЫ (v17)
 # ==========================================
-WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки на WebSocket
+WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Символы для подписки на WebSocket (используется только если AUTO_RANK_SYMBOLS=False)
 SLIDING_WINDOW_SECONDS = 60  # Размер окна для расчета объемов (секунды)
 ZSCORE_WINDOW_SECONDS = 300  # Размер окна для истории Z-Score (секунды)
 ZSCORE_THRESHOLD = 3.0  # Порог Z-Score для сигнала
 WEBSOCKET_RECONNECT_DELAY = 5  # Задержка переподключения (секунды)
+
+# Автоматическое ранжирование символов
+AUTO_RANK_SYMBOLS = env_flag("AUTO_RANK_SYMBOLS", False)  # Включить авторанжирование символов
+AUTO_RANK_INTERVAL_MINUTES = int(os.getenv("AUTO_RANK_INTERVAL_MINUTES", "30"))  # Интервал обновления ранга (минуты)
+AUTO_RANK_TOP_N = int(os.getenv("AUTO_RANK_TOP_N", "20"))  # Количество топовых символов для подписки
+AUTO_RANK_MIN_VOLUME_USDT = float(os.getenv("AUTO_RANK_MIN_VOLUME_USDT", "1000000"))  # Минимальный объем для включения в ранжирование

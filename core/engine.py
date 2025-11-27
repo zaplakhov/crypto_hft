@@ -88,13 +88,21 @@ class TradingEngine:
             print(f"{Fore.YELLOW}💡 Установите зависимости: pip install websockets{Style.RESET_ALL}")
             raise
         
-        symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
+        # Определяем начальный список символов
+        if getattr(config, 'AUTO_RANK_SYMBOLS', False):
+            # При авторанжировании начинаем с пустого списка или базового набора
+            initial_symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
+        else:
+            initial_symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
         
         # Инициализация компонентов
         self.sliding_window = MultiSymbolSlidingWindow()
         self.orderbook_manager = OrderBookManager()
         self.volume_spike_detector = VolumeSpikeDetector(self.sliding_window)
         self.signal_processor = SignalProcessor(self.exchange, self.orderbook_manager)
+        
+        # Для авторанжирования: счетчик всплесков по символам
+        self.symbol_spike_count = {}  # {symbol: count} - количество всплесков за период
         
         # Callbacks для WebSocket
         async def handle_trade(data):
@@ -145,7 +153,7 @@ class TradingEngine:
             'orderbook': handle_orderbook
         }
         
-        self.websocket_client = BybitWebsocketClient(symbols, callbacks)
+        self.websocket_client = BybitWebsocketClient(initial_symbols, callbacks)
     
     async def _websocket_strategy_loop(self):
         """Цикл анализа стратегии в WebSocket режиме."""
@@ -219,6 +227,10 @@ class TradingEngine:
                         # Проверка на None (на всякий случай)
                         if zscore is None:
                             continue
+                        
+                        # Увеличиваем счетчик всплесков для авторанжирования
+                        if getattr(config, 'AUTO_RANK_SYMBOLS', False):
+                            self.symbol_spike_count[symbol] = self.symbol_spike_count.get(symbol, 0) + 1
                         
                         # Получить текущую цену из orderbook или exchange
                         ob = self.orderbook_manager.get_or_create(symbol)
@@ -424,6 +436,138 @@ class TradingEngine:
             
             self.previous_volumes[symbol] = current_vol
             self.previous_prices[symbol] = current_price
+    
+    async def _rank_symbols(self) -> list:
+        """
+        Ранжирование символов на основе WebSocket метрик.
+        
+        Returns:
+            list: Отсортированный список символов (лучшие первыми)
+        """
+        if not self.use_websocket:
+            return []
+        
+        current_time = time.time()
+        all_volumes = self.sliding_window.get_all_volumes(current_time)
+        
+        symbol_scores = []
+        
+        # Получаем все доступные тикеры для проверки минимального объема
+        try:
+            tickers = await self.exchange.fetch_tickers()
+        except Exception:
+            tickers = {}
+        
+        min_volume = getattr(config, 'AUTO_RANK_MIN_VOLUME_USDT', 1000000)
+        ignore_list = getattr(config, 'IGNORE_LIST', [])
+        
+        for symbol, volume in all_volumes.items():
+            # Фильтры
+            if symbol in ignore_list:
+                continue
+            
+            # Проверка минимального объема (24h)
+            ticker = tickers.get(symbol, {})
+            quote_volume = ticker.get('quoteVolume', 0)
+            if quote_volume and quote_volume < min_volume:
+                continue
+            
+            # Метрики для ранжирования
+            zscore = self.volume_spike_detector.get_zscore(symbol)
+            if zscore is None:
+                zscore = 0.0
+            
+            # Количество всплесков за период
+            spike_count = self.symbol_spike_count.get(symbol, 0)
+            
+            # Средний спред из orderbook
+            ob = self.orderbook_manager.get_or_create(symbol)
+            best_bid = ob.get_best_bid()
+            best_ask = ob.get_best_ask()
+            spread_pct = 0.0
+            if best_bid and best_ask and best_bid > 0:
+                spread_pct = ((best_ask - best_bid) / best_bid) * 100
+            
+            # Оценка: комбинация объема, Z-Score, частоты всплесков, низкого спреда
+            # Формула: volume_weight * volume + zscore_weight * zscore + spike_weight * spike_count - spread_penalty * spread
+            volume_weight = 0.3
+            zscore_weight = 0.4
+            spike_weight = 0.2
+            spread_penalty = 0.1
+            
+            # Нормализуем volume (логарифмическая шкала)
+            normalized_volume = min(volume / 100000, 10.0)  # макс 10 баллов
+            
+            score = (
+                volume_weight * normalized_volume +
+                zscore_weight * min(zscore, 5.0) +  # макс 5 баллов
+                spike_weight * min(spike_count, 20) +  # макс 20 всплесков = 4 балла
+                spread_penalty * max(0, 1.0 - spread_pct)  # штраф за высокий спред
+            )
+            
+            symbol_scores.append((symbol, score, {
+                'volume': volume,
+                'zscore': zscore,
+                'spike_count': spike_count,
+                'spread_pct': spread_pct,
+                'quote_volume_24h': quote_volume
+            }))
+        
+        # Сортируем по убыванию score
+        symbol_scores.sort(key=lambda x: x[1], reverse=True)
+        
+        if config.CONSOLE_LOG and symbol_scores:
+            print(f"{Fore.CYAN}📊 Ранжирование символов: найдено {len(symbol_scores)} кандидатов{Style.RESET_ALL}")
+            top_5 = symbol_scores[:5]
+            for idx, (sym, score, metrics) in enumerate(top_5, 1):
+                print(f"  {idx}. {sym}: score={score:.2f} (vol=${metrics['volume']:,.0f}, Z={metrics['zscore']:.2f}, spikes={metrics['spike_count']}, spread={metrics['spread_pct']:.3f}%)")
+        
+        return [sym for sym, _, _ in symbol_scores]
+    
+    async def _auto_rank_loop(self):
+        """Фоновая задача для автоматического обновления списка символов."""
+        if not getattr(config, 'AUTO_RANK_SYMBOLS', False):
+            return
+        
+        interval_seconds = getattr(config, 'AUTO_RANK_INTERVAL_MINUTES', 30) * 60
+        top_n = getattr(config, 'AUTO_RANK_TOP_N', 20)
+        
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}🤖 Авторанжирование включено: обновление каждые {interval_seconds // 60} минут, топ-{top_n} символов{Style.RESET_ALL}")
+        
+        # Ждем первую итерацию (чтобы накопились данные)
+        await asyncio.sleep(60)  # 1 минута на накопление данных
+        
+        while True:
+            try:
+                # Ранжируем символы
+                ranked_symbols = await self._rank_symbols()
+                
+                if not ranked_symbols:
+                    if config.CONSOLE_LOG:
+                        print(f"{Fore.YELLOW}⚠️ Нет символов для ранжирования, пропускаю обновление{Style.RESET_ALL}")
+                    await asyncio.sleep(interval_seconds)
+                    continue
+                
+                # Берем топ-N
+                new_symbols = ranked_symbols[:top_n]
+                
+                # Обновляем подписки WebSocket
+                if hasattr(self, 'websocket_client') and self.websocket_client:
+                    await self.websocket_client.update_subscriptions(new_symbols)
+                    
+                    if config.CONSOLE_LOG:
+                        print(f"{Fore.GREEN}✅ Обновлены подписки: {len(new_symbols)} символов{Style.RESET_ALL}")
+                
+                # Сбрасываем счетчик всплесков для нового периода
+                self.symbol_spike_count.clear()
+                
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.RED}⚠️ Ошибка авторанжирования: {e}{Style.RESET_ALL}")
+                self.storage.log_event("error", "auto_rank_loop", {"error": str(e)})
+            
+            await asyncio.sleep(interval_seconds)
     
     async def run(self):
         """Запуск главного цикла."""

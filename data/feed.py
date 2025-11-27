@@ -71,6 +71,67 @@ class BybitWebsocketClient:
         if config.CONSOLE_LOG:
             print(f"{Fore.CYAN}📡 Подписка на WebSocket потоки: {len(subscriptions)} каналов{Style.RESET_ALL}")
     
+    async def update_subscriptions(self, new_symbols: List[str]):
+        """
+        Обновить подписки: отписаться от старых, подписаться на новые.
+        
+        Args:
+            new_symbols: Новый список символов для подписки
+        """
+        if not self.ws:
+            # Если WebSocket не подключен, просто обновим список
+            self.symbols = new_symbols
+            return
+        
+        old_symbols = set(self.symbols)
+        new_symbols_set = set(new_symbols)
+        
+        # Символы для отписки
+        to_unsubscribe = old_symbols - new_symbols_set
+        # Символы для подписки
+        to_subscribe = new_symbols_set - old_symbols
+        
+        # Отписка от старых символов
+        if to_unsubscribe:
+            unsubscribe_args = []
+            for symbol in to_unsubscribe:
+                normalized = self._normalize_symbol(symbol)
+                if 'publicTrade' in self.callbacks:
+                    unsubscribe_args.append(f"publicTrade.{normalized}")
+                if 'orderbook' in self.callbacks:
+                    unsubscribe_args.append(f"orderbook.50.{normalized}")
+            
+            if unsubscribe_args:
+                unsubscribe_msg = {
+                    "op": "unsubscribe",
+                    "args": unsubscribe_args
+                }
+                await self.ws.send(json.dumps(unsubscribe_msg))
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}🔌 Отписка от {len(to_unsubscribe)} символов{Style.RESET_ALL}")
+        
+        # Подписка на новые символы
+        if to_subscribe:
+            subscribe_args = []
+            for symbol in to_subscribe:
+                normalized = self._normalize_symbol(symbol)
+                if 'publicTrade' in self.callbacks:
+                    subscribe_args.append(f"publicTrade.{normalized}")
+                if 'orderbook' in self.callbacks:
+                    subscribe_args.append(f"orderbook.50.{normalized}")
+            
+            if subscribe_args:
+                subscribe_msg = {
+                    "op": "subscribe",
+                    "args": subscribe_args
+                }
+                await self.ws.send(json.dumps(subscribe_msg))
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.GREEN}📡 Подписка на {len(to_subscribe)} новых символов{Style.RESET_ALL}")
+        
+        # Обновляем список символов
+        self.symbols = new_symbols
+    
     async def _ping(self):
         """Отправить ping для поддержания соединения."""
         ping_msg = {"op": "ping"}
