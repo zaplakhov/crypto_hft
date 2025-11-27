@@ -36,6 +36,7 @@ class BybitWebsocketClient:
         self.ping_interval = 20  # секунды
         self.last_latency_ms = None
         self._reconnect_task = None
+        self._subscription_logged = False  # Флаг для логирования подписки только один раз
         
     def _normalize_symbol(self, symbol: str) -> str:
         """Преобразовать символ из формата CCXT в формат Bybit."""
@@ -90,9 +91,12 @@ class BybitWebsocketClient:
             
             # Обработка подписки
             if data.get("success") is not None:
+                # Логируем только при первой подписке или при ошибке
                 if config.CONSOLE_LOG:
                     if data.get("success"):
-                        print(f"{Fore.GREEN}✅ WebSocket подписка успешна{Style.RESET_ALL}")
+                        if not self._subscription_logged:
+                            print(f"{Fore.GREEN}✅ WebSocket подписка успешна{Style.RESET_ALL}")
+                            self._subscription_logged = True
                     else:
                         print(f"{Fore.RED}❌ WebSocket подписка неудачна: {data.get('ret_msg', 'Unknown')}{Style.RESET_ALL}")
                 return
@@ -135,6 +139,9 @@ class BybitWebsocketClient:
     async def connect(self):
         """Подключение к WebSocket и запуск обработки сообщений."""
         try:
+            # Сброс флага логирования при новом подключении
+            self._subscription_logged = False
+            
             if config.CONSOLE_LOG:
                 print(f"{Fore.CYAN}🔌 Подключение к WebSocket: {self.ws_url}{Style.RESET_ALL}")
             

@@ -149,6 +149,9 @@ class TradingEngine:
     
     async def _websocket_strategy_loop(self):
         """Цикл анализа стратегии в WebSocket режиме."""
+        last_dashboard_time = 0
+        dashboard_interval = 2.0  # Вывод дашборда каждые 2 секунды
+        
         while True:
             try:
                 if self.paused:
@@ -159,8 +162,50 @@ class TradingEngine:
                     await asyncio.sleep(1)
                     continue
                 
-                # Проверка всех символов на всплески объема
                 current_time = time.time()
+                
+                # Периодический вывод дашборда
+                if current_time - last_dashboard_time >= dashboard_interval:
+                    last_dashboard_time = current_time
+                    
+                    # Получить статистику
+                    all_volumes = self.sliding_window.get_all_volumes(current_time)
+                    active_symbols = len(all_volumes)
+                    
+                    # Получить метрики WebSocket
+                    ws_latency = self.websocket_client.last_latency_ms
+                    latency_str = f"{ws_latency:.0f}ms" if ws_latency else "N/A"
+                    
+                    # Получить статистику позиций
+                    open_positions = len(self.executor.paper_positions) if hasattr(self.executor, 'paper_positions') else 0
+                    
+                    # Получить топ Z-Score
+                    top_zscore = 0.0
+                    top_symbol = ""
+                    for symbol in all_volumes.keys():
+                        zscore = self.volume_spike_detector.get_zscore(symbol)
+                        if zscore > top_zscore:
+                            top_zscore = zscore
+                            top_symbol = symbol
+                    
+                    # Вывод дашборда
+                    if not config.CONSOLE_LOG:
+                        time_now = datetime.now().strftime("%H:%M:%S")
+                        symbol_display = top_symbol[:8] if top_symbol else "N/A"
+                        print(f"\r[{time_now}] 🔍 WS: {active_symbols} symbols | Latency: {latency_str} | Positions: {open_positions} | Top Z: {top_zscore:.2f} ({symbol_display})", end="")
+                    else:
+                        time_now = datetime.now().strftime("%H:%M:%S")
+                        header = (
+                            f"[{time_now}] 📡 WebSocket Dashboard | "
+                            f"Symbols: {active_symbols} | "
+                            f"Latency: {latency_str} | "
+                            f"Positions: {open_positions}"
+                        )
+                        if top_zscore > 0:
+                            header += f" | Top Z-Score: {top_zscore:.2f} ({top_symbol})"
+                        print(f"{Fore.LIGHTBLACK_EX}{header}{Style.RESET_ALL}")
+                
+                # Проверка всех символов на всплески объема
                 all_volumes = self.sliding_window.get_all_volumes(current_time)
                 
                 for symbol, volume in all_volumes.items():
