@@ -89,8 +89,11 @@ class TradingEngine:
             raise
         
         # Определяем начальный список символов
+        # Если авторанжирование включено, начальная подписка будет сделана в _auto_rank_loop
+        # Поэтому используем минимальный список для быстрого старта
         if getattr(config, 'AUTO_RANK_SYMBOLS', False):
-            # При авторанжировании начинаем с пустого списка или базового набора
+            # При авторанжировании используем минимальный список для быстрого старта
+            # Реальный список будет получен в _auto_rank_loop
             initial_symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
         else:
             initial_symbols = getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
