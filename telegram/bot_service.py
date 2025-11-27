@@ -372,8 +372,12 @@ class TelegramController:
                     # Приоритет: символы из текущих подписок WebSocket
                     if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
                         symbols_to_check = list(getattr(self.bot.websocket_client, 'symbols', []))
-                        if config.CONSOLE_LOG and symbols_to_check:
-                            print(f"{Fore.CYAN}📋 /stats: найдено {len(symbols_to_check)} символов в подписках{Style.RESET_ALL}")
+                        # Отладочное логирование (только если CONSOLE_LOG включен)
+                        if config.CONSOLE_LOG:
+                            if symbols_to_check:
+                                print(f"{Fore.CYAN}📋 /stats: найдено {len(symbols_to_check)} символов в websocket_client.symbols: {[s.split(':')[0] for s in symbols_to_check[:5]]}{'...' if len(symbols_to_check) > 5 else ''}{Style.RESET_ALL}")
+                            else:
+                                print(f"{Fore.YELLOW}⚠️ /stats: websocket_client.symbols пуст!{Style.RESET_ALL}")
                     
                     # Fallback: символы из sliding_window
                     if not symbols_to_check and hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
