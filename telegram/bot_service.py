@@ -4,6 +4,8 @@ Telegram Bot Service - уведомления и управление через
 import asyncio
 import aiohttp
 import config
+import time
+from datetime import datetime, timedelta
 from colorama import Fore, Style
 from core.logger import print
 
@@ -48,7 +50,7 @@ class TelegramController:
         self.offset = None
         self.session = None
 
-    async def send(self, text, keyboard=False):
+    async def send(self, text, keyboard=False, inline_keyboard=None):
         """Отправить сообщение в Telegram."""
         if not self.token or not self.chat_id: 
             return
@@ -58,7 +60,9 @@ class TelegramController:
             "parse_mode": "HTML",
             "disable_web_page_preview": True
         }
-        if keyboard:
+        if inline_keyboard:
+            payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
+        elif keyboard:
             payload["reply_markup"] = {
                 "keyboard": [
                     ["/start", "/stop"],
@@ -74,6 +78,30 @@ class TelegramController:
         except Exception as e:
             if config.CONSOLE_LOG:
                 print(f"{Fore.YELLOW}⚠️ TG send exception: {e}{Style.RESET_ALL}")
+    
+    def _format_duration(self, seconds):
+        """Форматировать длительность в читаемый вид."""
+        if seconds < 60:
+            return f"{int(seconds)}с"
+        elif seconds < 3600:
+            return f"{int(seconds // 60)}м {int(seconds % 60)}с"
+        else:
+            hours = int(seconds // 3600)
+            minutes = int((seconds % 3600) // 60)
+            return f"{hours}ч {minutes}м"
+    
+    def _format_time(self, timestamp):
+        """Форматировать время открытия позиции."""
+        dt = datetime.fromtimestamp(timestamp)
+        now = datetime.now()
+        diff = now - dt
+        
+        if diff.days > 0:
+            return dt.strftime("%d.%m %H:%M")
+        elif diff.seconds < 3600:
+            return f"{int(diff.seconds // 60)}м назад"
+        else:
+            return dt.strftime("%H:%M")
 
     async def handle_command(self, text: str):
         """Обработка команд Telegram."""
@@ -102,21 +130,82 @@ class TelegramController:
             return
         if low == "/positions":
             if not self.bot.executor.paper_positions:
-                await self.send("Позиции отсутствуют")
+                await self.send("📭 Позиции отсутствуют")
                 return
-            lines = []
+            
+            # Получаем текущие цены для расчета PnL
+            try:
+                if hasattr(self.bot, 'exchange'):
+                    tickers = await self.bot.exchange.fetch_tickers()
+                else:
+                    tickers = getattr(self.bot, 'current_tickers', {})
+            except Exception:
+                tickers = {}
+            
+            # Формируем сообщения с inline кнопками
+            positions_list = []
+            inline_buttons = []
+            
             for idx, (sym, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
                 stake = pos.get('stake', config.DEPOSIT_PER_TRADE)
-                lines.append(
-                    f"<b>{idx}. {sym}</b>\n"
-                    f"   💵 Сумма: <b>${stake:.2f}</b>\n"
-                    f"   🎯 Entry: <code>{pos['entry']}</code>\n"
-                    f"   🛡 SL:    <code>{pos['sl']:.4f}</code>\n"
-                    f"   🏁 TP:    <code>{pos['tp']:.4f}</code>\n"
-                    f"   🚪 Закрыть: <code>/close {sym.lower()}</code>"
+                entry_price = pos.get('entry', 0)
+                current_price = tickers.get(sym, {}).get('last', entry_price) if tickers else entry_price
+                
+                # Расчет PnL
+                pnl_pct = ((current_price - entry_price) / entry_price * 100) if entry_price > 0 else 0.0
+                pnl_amount = stake * (pnl_pct / 100)
+                
+                # Форматирование PnL с цветом
+                pnl_emoji = "🟢" if pnl_pct >= 0 else "🔴"
+                pnl_sign = "+" if pnl_pct >= 0 else ""
+                
+                # Время открытия
+                start_time = pos.get('start_time', time.time())
+                duration = time.time() - start_time
+                time_str = self._format_time(start_time)
+                duration_str = self._format_duration(duration)
+                
+                # Ссылка на график
+                chart_link = self.bot.executor.build_chart_link(sym)
+                pair_label = sym.split(':')[0]
+                
+                # Формируем блок позиции
+                pos_block = (
+                    f"<b>{idx}. {pair_label}</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━\n"
+                    f"💰 Сумма: <b>${stake:.2f}</b>\n"
+                    f"🎯 Entry: <code>{entry_price:.6f}</code>\n"
+                    f"📊 Текущая: <code>{current_price:.6f}</code>\n"
+                    f"{pnl_emoji} PnL: <b>{pnl_sign}{pnl_pct:.2f}%</b> ({pnl_sign}${pnl_amount:.2f})\n"
+                    f"🛡 SL: <code>{pos['sl']:.6f}</code>\n"
+                    f"🏁 TP: <code>{pos['tp']:.6f}</code>\n"
+                    f"⏰ Открыта: {time_str} ({duration_str})"
                 )
-            msg = "📂 <b>Открытые позиции</b>\n\n" + "\n\n".join(lines)
-            await self.send(msg)
+                positions_list.append(pos_block)
+                
+                # Кнопки для каждой позиции
+                inline_buttons.append([
+                    {
+                        "text": f"🚪 Закрыть {pair_label}",
+                        "callback_data": f"close_{sym}"
+                    },
+                    {
+                        "text": "📈 График",
+                        "url": chart_link
+                    }
+                ])
+            
+            # Добавляем кнопку закрыть все в конце
+            if len(inline_buttons) > 0:
+                inline_buttons.append([
+                    {
+                        "text": "⚠️ Закрыть все позиции",
+                        "callback_data": "close_all"
+                    }
+                ])
+            
+            msg = "📂 <b>Открытые позиции</b> (" + str(len(self.bot.executor.paper_positions)) + ")\n\n" + "\n\n".join(positions_list)
+            await self.send(msg, inline_keyboard=inline_buttons)
             return
         if low.startswith("/close_all"):
             # Получаем тикеры через exchange или из кеша бота
@@ -204,6 +293,52 @@ class TelegramController:
             return
         await self.send("Неизвестная команда. /help", keyboard=True)
 
+    async def handle_callback(self, callback_data: str, message_id: int):
+        """Обработка callback от inline кнопок."""
+        try:
+            if callback_data == "close_all":
+                # Получаем тикеры
+                if hasattr(self.bot, 'exchange'):
+                    tickers = await self.bot.exchange.fetch_tickers()
+                else:
+                    tickers = getattr(self.bot, 'current_tickers', {})
+                await self.bot.executor.force_close_all(tickers, reason="tg_close_all")
+                await self.send("⚠️ Все позиции закрыты по команде")
+                return
+            
+            if callback_data.startswith("close_"):
+                symbol = callback_data.replace("close_", "").upper()
+                # Получаем тикеры
+                if hasattr(self.bot, 'exchange'):
+                    tickers = await self.bot.exchange.fetch_tickers()
+                else:
+                    tickers = getattr(self.bot, 'current_tickers', {})
+                ok = await self.bot.executor.force_close_symbol(symbol, tickers, reason="tg_close_one")
+                if ok:
+                    await self.send(f"✅ Позиция {symbol} закрыта")
+                else:
+                    await self.send(f"❌ Позиция {symbol} не найдена или нет цены")
+                return
+        except Exception as e:
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ TG callback error: {e}{Style.RESET_ALL}")
+            await self.send(f"❌ Ошибка: {str(e)}")
+    
+    async def answer_callback_query(self, callback_query_id: str, text: str = ""):
+        """Ответить на callback query."""
+        if not self.token:
+            return
+        try:
+            payload = {
+                "callback_query_id": callback_query_id,
+                "text": text,
+                "show_alert": False
+            }
+            async with self.session.post(f"{self.base_url}/answerCallbackQuery", json=payload) as resp:
+                pass
+        except Exception:
+            pass
+
     async def run(self):
         """Запуск long polling для Telegram."""
         if not self.token or not self.chat_id:
@@ -216,7 +351,7 @@ class TelegramController:
             )
             while True:
                 try:
-                    params = {"timeout": 20, "allowed_updates": ["message"]}
+                    params = {"timeout": 20, "allowed_updates": ["message", "callback_query"]}
                     if self.offset is not None:
                         params["offset"] = self.offset
                     async with session.get(
@@ -230,6 +365,23 @@ class TelegramController:
                         data = await resp.json()
                         for upd in data.get("result", []):
                             self.offset = upd["update_id"] + 1
+                            
+                            # Обработка callback_query (inline кнопки)
+                            callback = upd.get("callback_query")
+                            if callback:
+                                chat_id = str(callback.get("message", {}).get("chat", {}).get("id"))
+                                if self.chat_id and chat_id != str(self.chat_id):
+                                    continue
+                                callback_data = callback.get("data")
+                                callback_id = callback.get("id")
+                                message_id = callback.get("message", {}).get("message_id")
+                                
+                                if callback_data:
+                                    await self.answer_callback_query(callback_id, "Обработка...")
+                                    await self.handle_callback(callback_data, message_id)
+                                continue
+                            
+                            # Обработка обычных сообщений
                             msg = upd.get("message") or {}
                             if not msg: 
                                 continue
