@@ -75,11 +75,27 @@ class Storage:
 
     def log_signal(self, symbol: str, trigger: str, price: float, rsi: float,
                    ob_ratio: float, spread: float, vol_delta: float,
-                   price_jump: float, decision: str, reason: str):
+                   price_jump: float, decision: str, reason: str,
+                   market_regime: Optional[str] = None, trend_1h: Optional[str] = None,
+                   trend_4h: Optional[str] = None, spike_cluster_count: Optional[int] = None,
+                   obi_improvement: Optional[bool] = None):
+        # Добавляем новые поля в reason если они есть (для обратной совместимости)
+        enhanced_reason = reason
+        if market_regime:
+            enhanced_reason += f" | Regime: {market_regime}"
+        if trend_1h:
+            enhanced_reason += f" | 1h: {trend_1h}"
+        if trend_4h:
+            enhanced_reason += f" | 4h: {trend_4h}"
+        if spike_cluster_count is not None:
+            enhanced_reason += f" | Cluster: {spike_cluster_count}"
+        if obi_improvement:
+            enhanced_reason += " | OBI↑"
+        
         self.conn.execute(
             """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
+            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, enhanced_reason)
         )
         self.conn.commit()
 

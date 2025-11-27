@@ -26,19 +26,23 @@ class RiskManager:
         return True, "OK"
 
     @staticmethod
-    def calculate_trade_plan(price, atr):
+    def calculate_trade_plan(price, atr, atr_multiplier=None):
         """
         Расчет торгового плана на основе ATR.
         
         Args:
             price: Текущая цена входа
             atr: Average True Range
+            atr_multiplier: Множитель ATR (по умолчанию из config.ATR_MULTIPLIER)
             
         Returns:
             dict: {'stop_loss': float, 'take_profit': float, 'risk_pct': float}
         """
-        stop_loss = price - (atr * config.ATR_MULTIPLIER)
-        take_profit = price + (atr * config.ATR_MULTIPLIER * 1.5) 
+        if atr_multiplier is None:
+            atr_multiplier = config.ATR_MULTIPLIER
+        
+        stop_loss = price - (atr * atr_multiplier)
+        take_profit = price + (atr * atr_multiplier * 1.5) 
         risk_pct = ((price - stop_loss) / price) * 100
         return {
             'stop_loss': stop_loss,

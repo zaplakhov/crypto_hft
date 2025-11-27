@@ -58,6 +58,7 @@ class TradingEngine:
         self.previous_prices = {}
         self.dynamic_blacklist = {}
         self.last_alert_time = {}
+        self.previous_obi = {}  # Предыдущие значения OBI по символам для отслеживания улучшения
         
         # Состояние
         self.paused = False
@@ -224,84 +225,138 @@ class TradingEngine:
                     self.volume_spike_detector.update(symbol, current_time)
                     
                     # Проверить на всплеск
-                    if self.volume_spike_detector.is_spike(symbol):
-                        zscore = self.volume_spike_detector.get_zscore(symbol)
+                    is_spike = self.volume_spike_detector.is_spike(symbol)
+                    
+                    if not is_spike:
+                        continue
+                    
+                    zscore = self.volume_spike_detector.get_zscore(symbol)
+                    
+                    # Проверка на None (на всякий случай)
+                    if zscore is None:
+                        continue
+                    
+                    # Получить orderbook один раз (используется для OBI и цены)
+                    ob = self.orderbook_manager.get_or_create(symbol)
+                    
+                    # Проверка кластеризации всплесков (если включено)
+                    spike_cluster_enabled = getattr(config, 'SPIKE_CLUSTER_ENABLED', True)
+                    is_cluster = False
+                    spike_cluster_count = 0
+                    obi_improvement = False
+                    
+                    if spike_cluster_enabled:
+                        is_cluster = self.volume_spike_detector.is_spike_cluster(symbol)
+                        spike_cluster_count = self.volume_spike_detector.get_spike_count(symbol)
                         
-                        # Проверка на None (на всякий случай)
-                        if zscore is None:
+                        # Проверка улучшения OBI
+                        current_obi = ob.calculate_obi()
+                        
+                        if current_obi is not None:
+                            previous_obi = self.previous_obi.get(symbol)
+                            if previous_obi is not None and current_obi > previous_obi:
+                                obi_improvement = True
+                            self.previous_obi[symbol] = current_obi
+                        
+                        # Разрешить сигнал только если:
+                        # 1. Есть кластер всплесков (≥2 за окно)
+                        # 2. ИЛИ одиночный всплеск + улучшение OBI (если включено)
+                        spike_with_obi_enabled = getattr(config, 'SPIKE_WITH_OBI_IMPROVEMENT_ENABLED', True)
+                        if not is_cluster and not (spike_with_obi_enabled and obi_improvement):
+                            # Пропустить одиночный всплеск без улучшения OBI
                             continue
-                        
-                        # Увеличиваем счетчик всплесков для авторанжирования
-                        if getattr(config, 'AUTO_RANK_SYMBOLS', False):
-                            self.symbol_spike_count[symbol] = self.symbol_spike_count.get(symbol, 0) + 1
-                        
-                        # Получить текущую цену из orderbook или exchange
-                        ob = self.orderbook_manager.get_or_create(symbol)
-                        current_price = ob.get_best_bid() or ob.get_best_ask()
-                        
-                        if not current_price:
-                            # Fallback на exchange
-                            try:
-                                ticker = await self.exchange.fetch_ticker(symbol)
-                                current_price = ticker['last']
-                            except Exception:
-                                continue
-                        
-                        # Проверка кулдауна
-                        last_alert = self.last_alert_time.get(symbol, 0)
-                        cooldown_seconds = getattr(config, "COOLDOWN_SECONDS", 
-                                                  getattr(config, "COOLDOWN_MINUTES", 0) * 60)
-                        if current_time - last_alert <= cooldown_seconds:
+                    
+                    # Увеличиваем счетчик всплесков для авторанжирования
+                    if getattr(config, 'AUTO_RANK_SYMBOLS', False):
+                        self.symbol_spike_count[symbol] = self.symbol_spike_count.get(symbol, 0) + 1
+                    
+                    # Получить текущую цену из orderbook или exchange
+                    current_price = ob.get_best_bid() or ob.get_best_ask()
+                    
+                    if not current_price:
+                        # Fallback на exchange
+                        try:
+                            ticker = await self.exchange.fetch_ticker(symbol)
+                            current_price = ticker['last']
+                        except Exception:
                             continue
-                        
+                    
+                    # Проверка кулдауна
+                    last_alert = self.last_alert_time.get(symbol, 0)
+                    cooldown_seconds = getattr(config, "COOLDOWN_SECONDS", 
+                                              getattr(config, "COOLDOWN_MINUTES", 0) * 60)
+                    if current_time - last_alert <= cooldown_seconds:
+                        continue
+                    
+                    trigger_msg = "VOLUME_SPIKE"
+                    if is_cluster:
+                        trigger_msg = f"VOLUME_CLUSTER({spike_cluster_count})"
+                    elif obi_improvement:
+                        trigger_msg = "VOLUME_SPIKE+OBI"
+                    
+                    if config.CONSOLE_LOG:
+                        cluster_info = f" | Cluster: {spike_cluster_count}" if is_cluster else ""
+                        obi_info = " | OBI↑" if obi_improvement else ""
+                        print(f"{Fore.CYAN}⚡ {trigger_msg} (Z={zscore:.2f}): {symbol} | Объем: ${volume:,.0f}{cluster_info}{obi_info}{Style.RESET_ALL}")
+                    
+                    # Полный анализ контекста
+                    percentage = 0.0  # В WebSocket режиме процент берем из другого источника
+                    context, reason = await self.signal_processor.analyze_full_context(
+                        symbol, percentage, self.dynamic_blacklist
+                    )
+                    
+                    if context:
                         if config.CONSOLE_LOG:
-                            print(f"{Fore.CYAN}⚡ Volume Spike (Z={zscore:.2f}): {symbol} | Объем: ${volume:,.0f}{Style.RESET_ALL}")
+                            print(f"{Fore.GREEN}   >>> ✅ Сигнал принят, готовим сделку{Style.RESET_ALL}")
                         
-                        # Полный анализ контекста
-                        percentage = 0.0  # В WebSocket режиме процент берем из другого источника
-                        context, reason = await self.signal_processor.analyze_full_context(
-                            symbol, percentage, self.dynamic_blacklist
+                        # Получить данные режима рынка и тренда для логирования
+                        market_regime = context.get('market_regime', 'UNKNOWN')
+                        trend_data = context.get('trend_data', {})
+                        trend_1h = trend_data.get('trend_1h', {}).get('is_uptrend', None)
+                        trend_4h = trend_data.get('trend_4h', {}).get('is_uptrend', None)
+                        
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=context['price'],
+                            rsi=context['rsi'],
+                            ob_ratio=context['ob_ratio'],
+                            spread=context['spread'],
+                            vol_delta=volume,
+                            price_jump=0.0,
+                            decision="accepted",
+                            reason="ok",
+                            market_regime=market_regime,
+                            trend_1h="UP" if trend_1h else "DOWN" if trend_1h is False else "UNKNOWN",
+                            trend_4h="UP" if trend_4h else "DOWN" if trend_4h is False else "UNKNOWN",
+                            spike_cluster_count=spike_cluster_count,
+                            obi_improvement=obi_improvement
                         )
                         
-                        if context:
-                            if config.CONSOLE_LOG:
-                                print(f"{Fore.GREEN}   >>> ✅ Сигнал принят, готовим сделку{Style.RESET_ALL}")
-                            
-                            self.storage.log_signal(
-                                symbol=symbol,
-                                trigger="VOLUME_SPIKE",
-                                price=context['price'],
-                                rsi=context['rsi'],
-                                ob_ratio=context['ob_ratio'],
-                                spread=context['spread'],
-                                vol_delta=volume,
-                                price_jump=0.0,
-                                decision="accepted",
-                                reason="ok"
-                            )
-                            
-                            # Отправить сигнал в очередь исполнения
-                            await self.executor.execution_queue.put_signal(
-                                symbol, context['plan'], context['price']
-                            )
-                            
-                            self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
-                            self.last_alert_time[symbol] = current_time
-                        else:
-                            self.storage.log_signal(
-                                symbol=symbol,
-                                trigger="VOLUME_SPIKE",
-                                price=current_price,
-                                rsi=0,
-                                ob_ratio=0,
-                                spread=0,
-                                vol_delta=volume,
-                                price_jump=0.0,
-                                decision="rejected",
-                                reason=reason
-                            )
-                            if config.CONSOLE_LOG and "Penalty" not in reason:
-                                print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
+                        # Отправить сигнал в очередь исполнения
+                        await self.executor.execution_queue.put_signal(
+                            symbol, context['plan'], context['price']
+                        )
+                        
+                        self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
+                        self.last_alert_time[symbol] = current_time
+                    else:
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=current_price,
+                            rsi=0,
+                            ob_ratio=0,
+                            spread=0,
+                            vol_delta=volume,
+                            price_jump=0.0,
+                            decision="rejected",
+                            reason=reason,
+                            spike_cluster_count=spike_cluster_count,
+                            obi_improvement=obi_improvement
+                        )
+                        if config.CONSOLE_LOG and "Penalty" not in reason:
+                            print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
                 
                 await asyncio.sleep(1)  # Проверка каждую секунду
                 

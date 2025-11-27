@@ -8,10 +8,11 @@ import time
 import aiohttp
 import pandas as pd
 import config
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, List
 from strategies.analyzer import ManualTA
 from core.risk_manager import RiskManager
 from data.orderbook import OrderBookManager
+from strategies.market_regime import MarketRegimeDetector
 
 
 class SupplyMonitor:
@@ -149,32 +150,102 @@ class SignalProcessor:
         self.orderbook_manager = orderbook_manager
         self.microstructure = MarketMicrostructure(exchange, orderbook_manager)
         self.supply_monitor = SupplyMonitor()
+        self.regime_detector = MarketRegimeDetector(exchange) if getattr(config, 'MARKET_REGIME_ENABLED', True) else None
     
-    async def check_global_trend(self, symbol):
+    async def check_global_trend(self, symbol, timeframes: List[str] = None):
         """
-        Проверить глобальный тренд через EMA200.
+        Проверить глобальный тренд через EMA200 по нескольким таймфреймам.
+        
+        Args:
+            symbol: Символ для анализа
+            timeframes: Список таймфреймов для анализа (по умолчанию ['1h', '4h'])
         
         Returns:
-            tuple: (is_uptrend: bool, ema_value: float)
+            dict: {
+                'trend_1h': {'is_uptrend': bool, 'ema_value': float, 'strength': float},
+                'trend_4h': {'is_uptrend': bool, 'ema_value': float, 'strength': float},
+                'trend_1d': {'is_uptrend': bool, 'ema_value': float, 'strength': float},  # опционально
+                'overall_trend': str  # 'BULLISH' / 'BEARISH' / 'NEUTRAL'
+            }
         """
-        if not config.CHECK_TREND: 
-            return True, 0
-        try:
-            candles_1h = await self.exchange.fetch_ohlcv(
-                symbol,
-                timeframe=config.TREND_TIMEFRAME,
-                limit=300
-            )
-            if not candles_1h: 
-                return False, 0
-            df_1h = pd.DataFrame(
-                candles_1h,
-                columns=['time', 'open', 'high', 'low', 'close', 'volume']
-            )
-            ema_200 = ManualTA.calculate_ema(df_1h['close'], span=config.EMA_PERIOD).iloc[-1]
-            return (df_1h['close'].iloc[-1] > ema_200), ema_200
-        except Exception: 
-            return True, 0
+        if not config.CHECK_TREND:
+            return {
+                'trend_1h': {'is_uptrend': True, 'ema_value': 0.0, 'strength': 0.0},
+                'trend_4h': {'is_uptrend': True, 'ema_value': 0.0, 'strength': 0.0},
+                'overall_trend': 'NEUTRAL'
+            }
+        
+        if timeframes is None:
+            timeframes = ['1h', '4h']
+        
+        result = {}
+        trend_scores = []
+        
+        for tf in timeframes:
+            try:
+                candles = await self.exchange.fetch_ohlcv(
+                    symbol,
+                    timeframe=tf,
+                    limit=300
+                )
+                if not candles or len(candles) < 50:
+                    continue
+                
+                df = pd.DataFrame(
+                    candles,
+                    columns=['time', 'open', 'high', 'low', 'close', 'volume']
+                )
+                
+                ema_200 = ManualTA.calculate_ema(df['close'], span=config.EMA_PERIOD).iloc[-1]
+                current_price = df['close'].iloc[-1]
+                
+                if pd.isna(ema_200) or ema_200 == 0:
+                    continue
+                
+                is_uptrend = current_price > ema_200
+                
+                # Расчет силы тренда (расстояние от EMA в процентах)
+                distance_pct = abs((current_price - ema_200) / ema_200 * 100)
+                strength = min(1.0, distance_pct / 10.0)  # Нормализация до 0-1
+                
+                trend_key = f'trend_{tf}'
+                result[trend_key] = {
+                    'is_uptrend': is_uptrend,
+                    'ema_value': float(ema_200),
+                    'strength': float(strength)
+                }
+                
+                # Для агрегации: +1 за бычий тренд, -1 за медвежий
+                trend_scores.append(1.0 if is_uptrend else -1.0)
+                
+            except Exception:
+                continue
+        
+        # Определение общего тренда
+        if not trend_scores:
+            overall_trend = 'NEUTRAL'
+        else:
+            avg_score = sum(trend_scores) / len(trend_scores)
+            if avg_score > 0.3:
+                overall_trend = 'BULLISH'
+            elif avg_score < -0.3:
+                overall_trend = 'BEARISH'
+            else:
+                overall_trend = 'NEUTRAL'
+        
+        result['overall_trend'] = overall_trend
+        
+        # Если нет данных по конкретным ТФ, заполняем дефолтными значениями
+        for tf in timeframes:
+            trend_key = f'trend_{tf}'
+            if trend_key not in result:
+                result[trend_key] = {
+                    'is_uptrend': True,
+                    'ema_value': 0.0,
+                    'strength': 0.0
+                }
+        
+        return result
     
     async def analyze_full_context(self, symbol: str, percentage: float, 
                                    dynamic_blacklist: Optional[Dict] = None) -> Tuple[Optional[Dict], str]:
@@ -196,20 +267,66 @@ class SignalProcessor:
             else:
                 del dynamic_blacklist[symbol]
 
+        # Определение режима рынка (если включено)
+        market_regime = None
+        if self.regime_detector:
+            try:
+                market_regime = await self.regime_detector.detect_regime(
+                    symbol, self.exchange, timeframes=['1h', '4h']
+                )
+            except Exception:
+                pass
+
         # Проверка микроструктуры
         ob_ratio, bids_vol, spread = await self.microstructure.check_depth_and_spread(symbol)
         is_safe, reason = RiskManager.check_scam_protection(percentage, spread)
         if not is_safe: 
             return None, reason
 
+        # Адаптивный порог OBI в зависимости от режима рынка
+        obi_threshold = config.IMBALANCE_THRESHOLD
+        if market_regime:
+            regime_type = market_regime.get('regime', '')
+            # В сильном тренде ослабляем требования к OBI
+            if regime_type in ['TRENDING_UP', 'TRENDING_DOWN']:
+                obi_threshold = max(1.0, obi_threshold * 0.9)  # Снижаем на 10%
+            # Во флэте усиливаем требования
+            elif regime_type == 'FLAT':
+                obi_threshold = obi_threshold * 1.2  # Увеличиваем на 20%
+
         # Проверка дисбаланса стакана
-        if config.CHECK_ORDERBOOK and ob_ratio < config.IMBALANCE_THRESHOLD:
+        if config.CHECK_ORDERBOOK and ob_ratio < obi_threshold:
             return None, f"OB Bearish ({ob_ratio:.2f})"
 
-        # Проверка тренда
-        is_trend_ok, ema_val = await self.check_global_trend(symbol)
-        if not is_trend_ok: 
-            return None, f"Below EMA200"
+        # Проверка тренда (мульти-таймфрейм)
+        trend_data = await self.check_global_trend(symbol, timeframes=['1h', '4h'])
+        
+        # Проверка дневного тренда (если включено)
+        if getattr(config, 'CHECK_DAILY_TREND', True):
+            try:
+                ema_1d = await ManualTA.get_ema_mtf(self.exchange, symbol, ['1d'], period=config.EMA_PERIOD)
+                if '1d' in ema_1d:
+                    candles_1d = await self.exchange.fetch_ohlcv(symbol, timeframe='1d', limit=1)
+                    if candles_1d:
+                        current_price = candles_1d[-1][4]  # close price
+                        ema_1d_value = ema_1d['1d']
+                        if getattr(config, 'REJECT_AGAINST_DAILY_TREND', True):
+                            if current_price < ema_1d_value:
+                                return None, f"Against Daily Trend (Price < EMA200 1d)"
+            except Exception:
+                pass
+        
+        # Проверка 4h тренда
+        if getattr(config, 'CHECK_4H_TREND', True):
+            trend_4h = trend_data.get('trend_4h', {})
+            if not trend_4h.get('is_uptrend', True):
+                # Ослабляем сигнал, но не отклоняем полностью
+                pass  # Можно добавить снижение score в будущем
+
+        # Общая проверка тренда
+        overall_trend = trend_data.get('overall_trend', 'NEUTRAL')
+        if overall_trend == 'BEARISH':
+            return None, f"Bearish Trend"
 
         # Получение свечей для TA
         candles = await self.exchange.fetch_ohlcv(
@@ -226,17 +343,38 @@ class SignalProcessor:
         atr = ManualTA.calculate_atr(df).iloc[-1]
         price = df['close'].iloc[-1]
         
+        # Адаптивный порог RSI в зависимости от режима рынка
+        rsi_limit = config.RSI_LIMIT
+        if market_regime:
+            regime_type = market_regime.get('regime', '')
+            trend_regime = market_regime.get('trend_regime', '')
+            # В сильном тренде ослабляем требования к RSI
+            if regime_type in ['TRENDING_UP', 'TRENDING_DOWN'] or trend_regime in ['TRENDING_UP', 'TRENDING_DOWN']:
+                rsi_limit = getattr(config, 'TREND_RSI_LIMIT_LOOSE', 75)
+            # Во флэте ужесточаем требования
+            elif regime_type == 'FLAT' or trend_regime == 'FLAT':
+                rsi_limit = getattr(config, 'FLAT_RSI_LIMIT_STRICT', 65)
+        
         # Проверка RSI
-        if config.CHECK_RSI and rsi > config.RSI_LIMIT: 
-            return None, f"RSI Overheated"
+        if config.CHECK_RSI and rsi > rsi_limit: 
+            return None, f"RSI Overheated ({rsi:.1f} > {rsi_limit})"
 
         # Проверка инфляции
         is_supply_safe, supply_msg = await self.supply_monitor.check_inflation(symbol)
         if not is_supply_safe: 
             return None, supply_msg
 
-        # Расчет торгового плана
-        plan = RiskManager.calculate_trade_plan(price, atr)
+        # Адаптивный ATR multiplier в зависимости от волатильности
+        atr_multiplier = config.ATR_MULTIPLIER
+        if market_regime:
+            volatility_regime = market_regime.get('volatility_regime', '')
+            if volatility_regime == 'HIGH_VOLATILITY':
+                atr_multiplier = getattr(config, 'HIGH_VOL_ATR_MULTIPLIER', 3.0)
+            elif volatility_regime == 'LOW_VOLATILITY':
+                atr_multiplier = getattr(config, 'LOW_VOL_ATR_MULTIPLIER', 2.0)
+
+        # Расчет торгового плана с адаптивным ATR multiplier
+        plan = RiskManager.calculate_trade_plan(price, atr, atr_multiplier=atr_multiplier)
 
         return {
             'price': price,
@@ -244,6 +382,8 @@ class SignalProcessor:
             'atr': atr,
             'ob_ratio': ob_ratio,
             'spread': spread,
-            'plan': plan
+            'plan': plan,
+            'market_regime': market_regime.get('regime', 'UNKNOWN') if market_regime else 'UNKNOWN',
+            'trend_data': trend_data
         }, "OK"
 

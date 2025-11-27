@@ -37,6 +37,12 @@ class VolumeSpikeDetector:
         # Текущие Z-Score для каждого символа
         self.current_zscores: Dict[str, float] = {}
         
+        # История всплесков для кластеризации: deque из timestamp для каждого символа
+        self.spike_history: Dict[str, deque] = {}
+        
+        # Окно для кластеризации всплесков (по умолчанию 5 минут)
+        self.spike_cluster_window_seconds = getattr(config, 'SPIKE_CLUSTER_WINDOW_SECONDS', 300)
+        
     def _get_aggregated_volume(self, symbol: str, current_time: Optional[float] = None) -> float:
         """
         Получить агрегированный объем за окно для символа.
@@ -80,6 +86,10 @@ class VolumeSpikeDetector:
         # Рассчитать Z-Score если достаточно данных
         zscore = self._calculate_zscore(symbol, current_volume)
         self.current_zscores[symbol] = zscore
+        
+        # Записать всплеск в историю если это всплеск
+        if zscore is not None and zscore > self.zscore_threshold:
+            self.record_spike(symbol, current_time)
     
     def _calculate_zscore(self, symbol: str, current_volume: float) -> Optional[float]:
         """
@@ -153,4 +163,109 @@ class VolumeSpikeDetector:
             dict: {symbol: zscore}
         """
         return self.current_zscores.copy()
+    
+    def record_spike(self, symbol: str, timestamp: float):
+        """
+        Записать всплеск в историю для кластеризации.
+        
+        Args:
+            symbol: Символ
+            timestamp: Временная метка всплеска
+        """
+        if symbol not in self.spike_history:
+            self.spike_history[symbol] = deque()
+        
+        self.spike_history[symbol].append(timestamp)
+        
+        # Очистка устаревших записей
+        cutoff_time = timestamp - self.spike_cluster_window_seconds
+        while (self.spike_history[symbol] and 
+               self.spike_history[symbol][0] < cutoff_time):
+            self.spike_history[symbol].popleft()
+    
+    def get_spike_count(self, symbol: str, window_seconds: Optional[int] = None) -> int:
+        """
+        Получить количество всплесков за окно времени.
+        
+        Args:
+            symbol: Символ
+            window_seconds: Размер окна в секундах (по умолчанию из spike_cluster_window_seconds)
+            
+        Returns:
+            Количество всплесков за окно
+        """
+        if symbol not in self.spike_history:
+            return 0
+        
+        window = window_seconds or self.spike_cluster_window_seconds
+        current_time = time.time()
+        cutoff_time = current_time - window
+        
+        # Подсчет всплесков в окне
+        count = 0
+        for spike_time in self.spike_history[symbol]:
+            if spike_time >= cutoff_time:
+                count += 1
+        
+        return count
+    
+    def is_spike_cluster(self, symbol: str, min_spikes: Optional[int] = None) -> bool:
+        """
+        Проверить наличие кластера всплесков.
+        
+        Args:
+            symbol: Символ для проверки
+            min_spikes: Минимальное количество всплесков для кластера (по умолчанию из config)
+            
+        Returns:
+            True если найдено ≥min_spikes всплесков за окно
+        """
+        if min_spikes is None:
+            min_spikes = getattr(config, 'SPIKE_CLUSTER_MIN_SPIKES', 2)
+        
+        spike_count = self.get_spike_count(symbol)
+        return spike_count >= min_spikes
+    
+    def get_spike_cluster_info(self, symbol: str) -> Dict[str, any]:
+        """
+        Получить метаданные кластера всплесков.
+        
+        Args:
+            symbol: Символ
+            
+        Returns:
+            dict: {
+                'count': int,  # количество всплесков
+                'time_range': float,  # временной диапазон в секундах
+                'first_spike': float,  # время первого всплеска
+                'last_spike': float  # время последнего всплеска
+            }
+        """
+        if symbol not in self.spike_history or not self.spike_history[symbol]:
+            return {
+                'count': 0,
+                'time_range': 0.0,
+                'first_spike': 0.0,
+                'last_spike': 0.0
+            }
+        
+        spikes = list(self.spike_history[symbol])
+        if not spikes:
+            return {
+                'count': 0,
+                'time_range': 0.0,
+                'first_spike': 0.0,
+                'last_spike': 0.0
+            }
+        
+        first_spike = min(spikes)
+        last_spike = max(spikes)
+        time_range = last_spike - first_spike if len(spikes) > 1 else 0.0
+        
+        return {
+            'count': len(spikes),
+            'time_range': time_range,
+            'first_spike': first_spike,
+            'last_spike': last_spike
+        }
 

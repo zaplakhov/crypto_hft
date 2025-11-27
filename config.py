@@ -137,3 +137,28 @@ AUTO_RANK_SYMBOLS = env_flag("AUTO_RANK_SYMBOLS", False)  # Включить а�
 AUTO_RANK_INTERVAL_MINUTES = int(os.getenv("AUTO_RANK_INTERVAL_MINUTES", "30"))  # Интервал обновления ранга (минуты)
 AUTO_RANK_TOP_N = int(os.getenv("AUTO_RANK_TOP_N", "20"))  # Количество топовых символов для подписки
 AUTO_RANK_MIN_VOLUME_USDT = float(os.getenv("AUTO_RANK_MIN_VOLUME_USDT", "1000000"))  # Минимальный объем для включения в ранжирование
+
+# ==========================================
+# 📊 MARKET REGIME DETECTION (Phase 1)
+# ==========================================
+MARKET_REGIME_ENABLED = env_flag("MARKET_REGIME_ENABLED", True)  # Включить определение режима рынка
+TREND_RSI_LIMIT_LOOSE = float(os.getenv("TREND_RSI_LIMIT_LOOSE", "75"))  # RSI лимит для сильного тренда
+FLAT_RSI_LIMIT_STRICT = float(os.getenv("FLAT_RSI_LIMIT_STRICT", "65"))  # RSI лимит для флэта
+HIGH_VOL_ATR_MULTIPLIER = float(os.getenv("HIGH_VOL_ATR_MULTIPLIER", "3.0"))  # ATR multiplier для высокой волатильности
+LOW_VOL_ATR_MULTIPLIER = float(os.getenv("LOW_VOL_ATR_MULTIPLIER", "2.0"))  # ATR multiplier для низкой волатильности
+
+# ==========================================
+# 📈 MULTI-TIMEFRAME FILTERS (Phase 1)
+# ==========================================
+CHECK_DAILY_TREND = env_flag("CHECK_DAILY_TREND", True)  # Проверять дневной тренд
+CHECK_4H_TREND = env_flag("CHECK_4H_TREND", True)  # Проверять 4h тренд
+REJECT_AGAINST_DAILY_TREND = env_flag("REJECT_AGAINST_DAILY_TREND", True)  # Отклонять сигналы против дневного тренда
+MTF_CACHE_TTL_SECONDS = int(os.getenv("MTF_CACHE_TTL_SECONDS", "30"))  # TTL кеша мульти-ТФ данных (секунды)
+
+# ==========================================
+# 📊 VOLUME SPIKE CLUSTERING (Phase 1)
+# ==========================================
+SPIKE_CLUSTER_ENABLED = env_flag("SPIKE_CLUSTER_ENABLED", True)  # Включить кластеризацию всплесков
+SPIKE_CLUSTER_MIN_SPIKES = int(os.getenv("SPIKE_CLUSTER_MIN_SPIKES", "2"))  # Минимум всплесков для кластера
+SPIKE_CLUSTER_WINDOW_SECONDS = int(os.getenv("SPIKE_CLUSTER_WINDOW_SECONDS", "300"))  # Окно кластеризации (секунды, 5 минут)
+SPIKE_WITH_OBI_IMPROVEMENT_ENABLED = env_flag("SPIKE_WITH_OBI_IMPROVEMENT_ENABLED", True)  # Разрешить одиночный всплеск при улучшении OBI
