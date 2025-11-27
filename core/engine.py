@@ -524,6 +524,41 @@ class TradingEngine:
         
         return [sym for sym, _, _ in symbol_scores]
     
+    async def _get_initial_symbols(self) -> list:
+        """
+        Получить начальный список символов с биржи для авторанжирования.
+        
+        Returns:
+            list: Список символов, прошедших базовые фильтры
+        """
+        try:
+            tickers = await self.exchange.fetch_tickers()
+            min_volume = getattr(config, 'AUTO_RANK_MIN_VOLUME_USDT', 1000000)
+            ignore_list = getattr(config, 'IGNORE_LIST', [])
+            
+            candidates = []
+            for symbol, ticker in tickers.items():
+                # Фильтры
+                if '/USDT:USDT' not in symbol:
+                    continue
+                if symbol in ignore_list:
+                    continue
+                
+                quote_volume = ticker.get('quoteVolume', 0)
+                if quote_volume and quote_volume >= min_volume:
+                    candidates.append(symbol)
+            
+            # Сортируем по объему и берем топ-N для начальной подписки
+            candidates.sort(key=lambda s: tickers[s].get('quoteVolume', 0), reverse=True)
+            top_n = getattr(config, 'AUTO_RANK_TOP_N', 20)
+            
+            return candidates[:top_n]
+        except Exception as e:
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ Ошибка получения начальных символов: {e}{Style.RESET_ALL}")
+            # Fallback на базовый список
+            return getattr(config, 'WEBSOCKET_SYMBOLS', ['BTC/USDT:USDT', 'ETH/USDT:USDT'])
+    
     async def _auto_rank_loop(self):
         """Фоновая задача для автоматического обновления списка символов."""
         if not getattr(config, 'AUTO_RANK_SYMBOLS', False):
@@ -535,7 +570,16 @@ class TradingEngine:
         if config.CONSOLE_LOG:
             print(f"{Fore.GREEN}🤖 Авторанжирование включено: обновление каждые {interval_seconds // 60} минут, топ-{top_n} символов{Style.RESET_ALL}")
         
-        # Ждем первую итерацию (чтобы накопились данные)
+        # Первая итерация: получаем начальный список символов с биржи
+        if config.CONSOLE_LOG:
+            print(f"{Fore.CYAN}📡 Получение начального списка символов с биржи...{Style.RESET_ALL}")
+        initial_symbols = await self._get_initial_symbols()
+        if initial_symbols and hasattr(self, 'websocket_client') and self.websocket_client:
+            await self.websocket_client.update_subscriptions(initial_symbols)
+            if config.CONSOLE_LOG:
+                print(f"{Fore.GREEN}✅ Начальная подписка: {len(initial_symbols)} символов{Style.RESET_ALL}")
+        
+        # Ждем накопления данных
         await asyncio.sleep(60)  # 1 минута на накопление данных
         
         while True:
