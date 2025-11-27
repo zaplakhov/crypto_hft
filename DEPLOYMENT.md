@@ -18,7 +18,7 @@ alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-bu
 
 ```ini
 [Unit]
-Description=Beast Bot v17.0 - Crypto HFT Trading Bot
+Description=Crypro HFT - Crypto HFT Trading Bot
 After=network-online.target
 
 [Service]
@@ -71,7 +71,7 @@ sudo systemctl status crypto_hft.service
 sudo journalctl -u crypto_hft.service -f
 
 # Должно быть:
-# 🚀 Beast Bot v17.0 Started...
+# 🚀 Crypro HFT Started...
 # 📡 Режим: WebSocket
 ```
 

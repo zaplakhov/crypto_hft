@@ -1,10 +1,10 @@
-# 🦁 Beast Bot v17.0 (HFT Hybrid Edition)
+# 🦁 Crypro HFT
 
 Асинхронный высокочастотный торговый бот для криптовалютных рынков с поддержкой REST и WebSocket режимов.
 
 ## 📋 Описание
 
-Beast Bot — это HFT скальпер для USDT-перпетуалов Bybit, который отслеживает всплески объёма и цены в реальном времени. Бот использует микроструктурный анализ рынка, фильтрует сигналы по множеству критериев и выполняет paper-trading с полным управлением рисками.
+Crypro HFT — это HFT скальпер для USDT-перпетуалов Bybit, который отслеживает всплески объёма и цены в реальном времени. Бот использует микроструктурный анализ рынка, фильтрует сигналы по множеству критериев и выполняет paper-trading с полным управлением рисками.
 
 ### Ключевые особенности
 
@@ -273,7 +273,7 @@ AUTO_RANK_MIN_VOLUME_USDT=1000000
 
 ### Общая идея и режимы работы
 
-Beast Bot v17.0 — это **HFT-скальпер для USDT-перпетуалов Bybit**, который:
+Crypro HFT — это **HFT-скальпер для USDT-перпетуалов Bybit**, который:
 - получает рыночные данные:
   - либо через **REST** (старый режим v16),
   - либо через **WebSocket** (новый режим v17, низкая задержка);
@@ -593,7 +593,7 @@ AUTO_RANK_MIN_VOLUME_USDT = 1_000_000
 
 Бот присылает:
 - при **старте**:
-  - `🚀 Beast Bot v17.0 Started...`,
+  - `🚀 Crypro HFT Started...`,
   - `📡 Режим: WebSocket` или `REST`.
 - при **открытии позиции**:
   - символ, размер, количество;
@@ -693,7 +693,7 @@ python healthcheck.py
 
 ```ini
 [Unit]
-Description=Beast Bot v17.0 - Crypto HFT Trading Bot
+Description=Crypro HFT - Crypto HFT Trading Bot
 After=network-online.target
 
 [Service]
@@ -715,7 +715,7 @@ WantedBy=multi-user.target
 
 ```ini
 [Unit]
-Description=Beast Bot v17.0 - Crypto HFT Trading Bot
+Description=Crypro HFT - Crypto HFT Trading Bot
 After=network-online.target
 
 [Service]

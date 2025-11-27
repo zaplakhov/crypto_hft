@@ -719,11 +719,11 @@ class TradingEngine:
     
     async def run(self):
         """Запуск главного цикла."""
-        print(f"\n{Fore.GREEN}🚀 Beast Bot v17.0 Started...{Style.RESET_ALL}")
+        print(f"\n{Fore.GREEN}🚀 Crypro HFT Started...{Style.RESET_ALL}")
         mode_str = "WebSocket" if self.use_websocket else "REST"
         print(f"{Fore.CYAN}📡 Режим: {mode_str}{Style.RESET_ALL}")
         
-        await self.notifier.send_alert(f"🤖 <b>Bot v17.0</b>\nMode: {mode_str}")
+        await self.notifier.send_alert(f"🤖 <b>Crypro HFT</b>\nMode: {mode_str}")
         
         # Запуск Telegram контроллера
         tg_task = asyncio.create_task(self.tg_controller.run())

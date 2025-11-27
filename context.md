@@ -1,4 +1,4 @@
-🦁 Beast Bot (Crypto HFT Scalper)
+🦁 Crypro HFT (Crypto HFT Scalper)
 Version: 16.0 (REST Edition)
 
 Status: Active Development / Paper Trading Mode
@@ -6,7 +6,7 @@ Status: Active Development / Paper Trading Mode
 Exchange: Bybit (Unified Trading Account)
 
 📖 Описание
-Beast Bot — асинхронный скальпер для USDT-перпетуалов Bybit. Отслеживает всплески объёма/цены, фильтрует по микроструктуре и базовым индикаторам, открывает paper-сделки с управлением риском и уведомлениями в Telegram.
+Crypro HFT — асинхронный скальпер для USDT-перпетуалов Bybit. Отслеживает всплески объёма/цены, фильтрует по микроструктуре и базовым индикаторам, открывает paper-сделки с управлением риском и уведомлениями в Telegram.
 
 🛠 Технологический стек
 - Python 3.10+, asyncio

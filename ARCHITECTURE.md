@@ -1,8 +1,8 @@
-# Архитектура Beast Bot v17.0
+# Архитектура Crypro HFT
 
 ## Обзор
 
-Beast Bot v17.0 построен на принципах Clean Architecture с разделением на слои:
+Crypro HFT построен на принципах Clean Architecture с разделением на слои:
 - **Core** - бизнес-логика и движок
 - **Data** - работа с данными (WebSocket, БД)
 - **Strategies** - торговые стратегии
