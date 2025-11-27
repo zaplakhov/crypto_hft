@@ -25,9 +25,9 @@ def env_flag(name: str, default: bool = False) -> bool:
 # ==========================================
 # 🎚️ РЕЖИМЫ РАБОТЫ
 # ==========================================
-TESTNET_MODE = False        # False = REAL MONEY (Mainnet)
-PAPER_TRADING = True        # True = Симуляция (Деньги не тратим)
-CONSOLE_LOG = True          # True = Видеть матрицу в консоли
+TESTNET_MODE = env_flag("TESTNET_MODE", False)        # False = REAL MONEY (Mainnet)
+PAPER_TRADING = env_flag("PAPER_TRADING", True)        # True = Симуляция (Деньги не тратим)
+CONSOLE_LOG = env_flag("CONSOLE_LOG", True)          # True = Видеть матрицу в консоли
 USE_WEBSOCKET = env_flag("USE_WEBSOCKET", False)  # True = WebSocket режим (v17), False = REST (v16)
 
 # ==========================================
@@ -81,19 +81,24 @@ else:
     TRADES_FILE = "trades_paper_mainnet.csv"
 
 # --- ТЕХНИЧЕСКИЕ ПАРАМЕТРЫ ---
-DEPOSIT_PER_TRADE = 20.0    
-MAX_OPEN_POSITIONS = 10      
-LEVERAGE = 5                
-POLL_INTERVAL = 2.0         
-TIMEFRAME = '5m'            
-TREND_TIMEFRAME = '1h'      
-LOOKBACK_CANDLES = 50       
-EMA_PERIOD = 200            
-COOLDOWN_MINUTES = 120       
-COOLDOWN_SECONDS = 0        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
+DEPOSIT_PER_TRADE = float(os.getenv("DEPOSIT_PER_TRADE", "20.0"))    
+MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", "10"))      
+LEVERAGE = int(os.getenv("LEVERAGE", "5"))                
+POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "2.0"))         
+TIMEFRAME = os.getenv("TIMEFRAME", "5m")            
+TREND_TIMEFRAME = os.getenv("TREND_TIMEFRAME", "1h")      
+LOOKBACK_CANDLES = int(os.getenv("LOOKBACK_CANDLES", "50"))       
+EMA_PERIOD = int(os.getenv("EMA_PERIOD", "200"))            
+COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "120"))       
+COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "0"))        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
 SUPPLY_FILE = "supply_data.json"
-IGNORE_LIST = ['USDC/USDT:USDT'] # Минимальный игнор лист
-DB_FILE = "bot_storage.sqlite"   # Хранилище сигналов/сделок/логов
+# Игнор лист символов (можно задать через переменную окружения IGNORE_LIST через запятую)
+_env_ignore_list = os.getenv("IGNORE_LIST")
+if _env_ignore_list:
+    IGNORE_LIST = [s.strip() for s in _env_ignore_list.split(",") if s.strip()]
+else:
+    IGNORE_LIST = ['USDC/USDT:USDT']  # Значение по умолчанию
+DB_FILE = os.getenv("DB_FILE", "bot_storage.sqlite")   # Хранилище сигналов/сделок/логов
 PAPER_START_BALANCE = 100.0      # стартовый бумажный депозит (имитация баланса USDT)
 POSITION_SIZE_PCT = 0.05         # 5% от equity в сделку (cap)
 RISK_PER_TRADE_PCT = 0.01        # целевой риск по стопу, доля equity (1%)
@@ -122,10 +127,10 @@ if _env_websocket_symbols:
 else:
     WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Значение по умолчанию
 
-SLIDING_WINDOW_SECONDS = 60  # Размер окна для расчета объемов (секунды)
-ZSCORE_WINDOW_SECONDS = 300  # Размер окна для истории Z-Score (секунды)
-ZSCORE_THRESHOLD = 3.0  # Порог Z-Score для сигнала
-WEBSOCKET_RECONNECT_DELAY = 5  # Задержка переподключения (секунды)
+SLIDING_WINDOW_SECONDS = int(os.getenv("SLIDING_WINDOW_SECONDS", "60"))  # Размер окна для расчета объемов (секунды)
+ZSCORE_WINDOW_SECONDS = int(os.getenv("ZSCORE_WINDOW_SECONDS", "300"))  # Размер окна для истории Z-Score (секунды)
+ZSCORE_THRESHOLD = float(os.getenv("ZSCORE_THRESHOLD", "3.0"))  # Порог Z-Score для сигнала
+WEBSOCKET_RECONNECT_DELAY = int(os.getenv("WEBSOCKET_RECONNECT_DELAY", "5"))  # Задержка переподключения (секунды)
 
 # Автоматическое ранжирование символов
 AUTO_RANK_SYMBOLS = env_flag("AUTO_RANK_SYMBOLS", False)  # Включить авторанжирование символов
