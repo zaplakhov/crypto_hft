@@ -18,9 +18,12 @@ venv/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-data/
 report.json
 grid_report.json
+
+# Игнорировать CSV и JSON файлы в data/, но НЕ Python файлы
+data/*.csv
+data/*.json
 
 # OS files
 .DS_Store
