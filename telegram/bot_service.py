@@ -368,7 +368,6 @@ class TelegramController:
                     # Получаем все активные символы из sliding_window (если доступен)
                     all_zscores = {}
                     if hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
-                        import time
                         current_time = time.time()
                         all_volumes = self.bot.sliding_window.get_all_volumes(current_time)
                         # Получаем Z-Score для всех активных символов
