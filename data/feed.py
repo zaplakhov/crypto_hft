@@ -129,8 +129,10 @@ class BybitWebsocketClient:
                 if config.CONSOLE_LOG:
                     print(f"{Fore.GREEN}📡 Подписка на {len(to_subscribe)} новых символов{Style.RESET_ALL}")
         
-        # Обновляем список символов
+        # ВАЖНО: Обновляем список символов после всех операций
         self.symbols = new_symbols
+        if config.CONSOLE_LOG:
+            print(f"{Fore.CYAN}📋 Активные подписки: {len(self.symbols)} символов{Style.RESET_ALL}")
     
     async def _ping(self):
         """Отправить ping для поддержания соединения."""

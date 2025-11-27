@@ -461,7 +461,23 @@ class TradingEngine:
         min_volume = getattr(config, 'AUTO_RANK_MIN_VOLUME_USDT', 1000000)
         ignore_list = getattr(config, 'IGNORE_LIST', [])
         
-        for symbol, volume in all_volumes.items():
+        # Получаем все символы: из sliding_window + все доступные с биржи (для новых символов)
+        symbols_to_rank = set(all_volumes.keys())
+        
+        # Добавляем все доступные символы с биржи, которые проходят фильтры
+        for symbol, ticker in tickers.items():
+            if '/USDT:USDT' not in symbol:
+                continue
+            if symbol in ignore_list:
+                continue
+            quote_volume = ticker.get('quoteVolume', 0)
+            if quote_volume and quote_volume >= min_volume:
+                symbols_to_rank.add(symbol)
+        
+        # Ранжируем все символы
+        for symbol in symbols_to_rank:
+            # Получаем объем из sliding_window (может быть 0 для новых символов)
+            volume = all_volumes.get(symbol, 0.0)
             # Фильтры
             if symbol in ignore_list:
                 continue
@@ -596,12 +612,21 @@ class TradingEngine:
                 # Берем топ-N
                 new_symbols = ranked_symbols[:top_n]
                 
-                # Обновляем подписки WebSocket
-                if hasattr(self, 'websocket_client') and self.websocket_client:
-                    await self.websocket_client.update_subscriptions(new_symbols)
-                    
+                # Проверяем, изменился ли список символов
+                current_symbols = set(getattr(self.websocket_client, 'symbols', []) if hasattr(self, 'websocket_client') and self.websocket_client else [])
+                new_symbols_set = set(new_symbols)
+                
+                if current_symbols != new_symbols_set:
+                    # Обновляем подписки WebSocket только если список изменился
+                    if hasattr(self, 'websocket_client') and self.websocket_client:
+                        await self.websocket_client.update_subscriptions(new_symbols)
+                        
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.GREEN}✅ Обновлены подписки: {len(new_symbols)} символов{Style.RESET_ALL}")
+                            print(f"{Fore.CYAN}   Новые символы: {', '.join([s.split(':')[0] for s in new_symbols[:10]])}{'...' if len(new_symbols) > 10 else ''}{Style.RESET_ALL}")
+                else:
                     if config.CONSOLE_LOG:
-                        print(f"{Fore.GREEN}✅ Обновлены подписки: {len(new_symbols)} символов{Style.RESET_ALL}")
+                        print(f"{Fore.LIGHTBLACK_EX}ℹ️ Список символов не изменился, подписки не обновлены{Style.RESET_ALL}")
                 
                 # Сбрасываем счетчик всплесков для нового периода
                 self.symbol_spike_count.clear()
