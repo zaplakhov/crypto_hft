@@ -7,7 +7,7 @@
 ```bash
 alias sgupdate='cd /opt/crypto_hft && git pull --rebase origin main && sudo systemctl restart crypto_hft.service'
 alias sglog='journalctl -u crypto_hft.service -f -o cat'
-alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -vE '(📡 WebSocket Dashboard|🔍 WS:)'"
+alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -vE '(WebSocket Dashboard|WS:.*symbols|Latency:.*Positions:)'"
 ```
 
 ## Настройка systemd сервиса
