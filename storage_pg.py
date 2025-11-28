@@ -76,8 +76,24 @@ class PGStorage:
                 vol_delta DOUBLE PRECISION,
                 price_jump DOUBLE PRECISION,
                 decision TEXT,
-                reason TEXT
+                reason TEXT,
+                zscore DOUBLE PRECISION,
+                rejection_reasons JSONB,
+                filter_results JSONB
             )""")
+            # Миграция: добавляем новые колонки если их нет
+            try:
+                cur.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS zscore DOUBLE PRECISION")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS rejection_reasons JSONB")
+            except:
+                pass
+            try:
+                cur.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS filter_results JSONB")
+            except:
+                pass
             cur.execute("""
             CREATE TABLE IF NOT EXISTS trades (
                 id SERIAL PRIMARY KEY,
@@ -171,7 +187,10 @@ class PGStorage:
                    price_jump: float, decision: str, reason: str,
                    market_regime: Optional[str] = None, trend_1h: Optional[str] = None,
                    trend_4h: Optional[str] = None, spike_cluster_count: Optional[int] = None,
-                   obi_improvement: Optional[bool] = None):
+                   obi_improvement: Optional[bool] = None,
+                   zscore: Optional[float] = None,
+                   rejection_reasons: Optional[Dict[str, Any]] = None,
+                   filter_results: Optional[Dict[str, Any]] = None):
         # Добавляем новые поля в reason если они есть (для обратной совместимости)
         enhanced_reason = reason
         if market_regime:
@@ -187,20 +206,32 @@ class PGStorage:
         
         def _do(cur):
             try:
+                # Сериализация JSON полей для PostgreSQL
+                import json
+                rejection_reasons_json = json.dumps(rejection_reasons) if rejection_reasons else None
+                filter_results_json = json.dumps(filter_results) if filter_results else None
+                
                 cur.execute(
-                    """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, enhanced_reason)
+                    """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+                       decision, reason, zscore, rejection_reasons, filter_results)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)""",
+                    (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+                     decision, enhanced_reason, zscore, rejection_reasons_json, filter_results_json)
                 )
             except Exception as e:
                 # Если ошибка дублирования ключа, синхронизируем последовательность и повторяем
                 if "duplicate key" in str(e).lower() or "violates unique constraint" in str(e).lower():
                     try:
                         cur.execute("SELECT setval('signals_id_seq', (SELECT MAX(id) FROM signals), true)")
+                        import json
+                        rejection_reasons_json = json.dumps(rejection_reasons) if rejection_reasons else None
+                        filter_results_json = json.dumps(filter_results) if filter_results else None
                         cur.execute(
-                            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, enhanced_reason)
+                            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+                               decision, reason, zscore, rejection_reasons, filter_results)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)""",
+                            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+                             decision, enhanced_reason, zscore, rejection_reasons_json, filter_results_json)
                         )
                     except Exception:
                         # Если все еще ошибка, просто игнорируем (лучше потерять один лог, чем упасть)

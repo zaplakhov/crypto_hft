@@ -115,15 +115,39 @@ class VolumeSpikeDetector:
         if len(volumes) < 2:
             return None
         
-        # Рассчитать среднее и стандартное отклонение
-        mean = np.mean(volumes)
-        std = np.std(volumes)
+        # Адаптивное окно для низкой активности
+        adaptive_window = getattr(config, 'ZSCORE_ADAPTIVE_WINDOW', True)
+        low_volume_threshold = getattr(config, 'ZSCORE_LOW_VOLUME_THRESHOLD', 1000)
+        use_median = getattr(config, 'ZSCORE_USE_MEDIAN', False)
+        
+        # Если средний объем очень низкий, используем более длинное окно
+        mean_volume = np.mean(volumes)
+        if adaptive_window and mean_volume < low_volume_threshold and len(volumes) < len(history):
+            # Используем все доступные данные из истории (более длинное окно)
+            # Это уже сделано через volume_history, который хранит данные за zscore_window_seconds
+            pass
+        
+        # Рассчитать среднее/медиану и стандартное отклонение
+        if use_median:
+            # Использовать медиану вместо среднего (более устойчиво к выбросам)
+            center_value = np.median(volumes)
+            # Для медианы используем MAD (Median Absolute Deviation) вместо std
+            mad = np.median(np.abs(volumes - center_value))
+            if mad == 0:
+                # Если MAD = 0, используем стандартное отклонение как fallback
+                std = np.std(volumes)
+            else:
+                # Приблизительно: MAD ≈ 0.6745 * std для нормального распределения
+                std = mad / 0.6745
+        else:
+            center_value = np.mean(volumes)
+            std = np.std(volumes)
         
         if std == 0:
             return None
         
         # Z-Score
-        zscore = (current_volume - mean) / std
+        zscore = (current_volume - center_value) / std
         
         return zscore
     

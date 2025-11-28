@@ -119,7 +119,19 @@ class ExecutionEngine:
             entry_quality = 1.0
             ideal_price = current_price
             
-            if self.entry_optimizer and getattr(config, 'PULLBACK_ENTRY_ENABLED', True):
+            # Получить zscore из plan (если есть)
+            zscore = plan.get('zscore')
+            extreme_zscore_threshold = getattr(config, 'EXTREME_ZSCORE_THRESHOLD', 5.0)
+            pullback_bypass_enabled = getattr(config, 'PULLBACK_BYPASS_ENABLED', True)
+            
+            # Bypass pullback для экстремальных сигналов
+            bypass_pullback = False
+            if pullback_bypass_enabled and zscore and zscore >= extreme_zscore_threshold:
+                bypass_pullback = True
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}⚡ Bypass pullback: экстремальный Z-Score {zscore:.2f} >= {extreme_zscore_threshold}{Style.RESET_ALL}")
+            
+            if self.entry_optimizer and getattr(config, 'PULLBACK_ENTRY_ENABLED', True) and not bypass_pullback:
                 try:
                     ideal_price = current_price
                     optimized_price = await self.entry_optimizer.wait_for_pullback_entry(

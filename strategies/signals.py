@@ -249,7 +249,8 @@ class SignalProcessor:
         return result
     
     async def analyze_full_context(self, symbol: str, percentage: float, 
-                                   dynamic_blacklist: Optional[Dict] = None) -> Tuple[Optional[Dict], str]:
+                                   dynamic_blacklist: Optional[Dict] = None,
+                                   zscore: Optional[float] = None) -> Tuple[Optional[Dict], str]:
         """
         Полный анализ контекста для принятия решения о сделке.
         
@@ -257,13 +258,19 @@ class SignalProcessor:
             symbol: Символ для анализа
             percentage: Изменение цены в процентах
             dynamic_blacklist: Словарь с временными метками блокировки символов
+            zscore: Z-Score сигнала (опционально)
             
         Returns:
             tuple: (context_dict или None, reason: str)
         """
+        # Словари для детального логирования
+        filter_results = {}
+        rejection_reasons = []
+        
         # Проверка blacklist
         if dynamic_blacklist and symbol in dynamic_blacklist:
             if time.time() < dynamic_blacklist[symbol]:
+                rejection_reasons.append("In Penalty Box")
                 return None, "In Penalty Box"
             else:
                 del dynamic_blacklist[symbol]
@@ -280,30 +287,64 @@ class SignalProcessor:
 
         # Проверка микроструктуры
         ob_ratio, bids_vol, spread = await self.microstructure.check_depth_and_spread(symbol)
+        filter_results['ob_ratio'] = ob_ratio
+        filter_results['spread'] = spread
+        filter_results['percentage'] = percentage
+        
         is_safe, reason = RiskManager.check_scam_protection(percentage, spread)
+        filter_results['scam_protection'] = {'passed': is_safe, 'reason': reason}
         if not is_safe: 
+            rejection_reasons.append(reason)
             return None, reason
 
-        # Адаптивный порог OBI в зависимости от режима рынка
+        # Адаптивный порог OBI в зависимости от режима рынка и Flat Mode
         obi_threshold = config.IMBALANCE_THRESHOLD
+        flat_mode_active = False
+        
         if market_regime:
             regime_type = market_regime.get('regime', '')
+            trend_regime = market_regime.get('trend_regime', '')
+            
+            # Flat Mode: специальная логика для флэта с сильными всплесками
+            if getattr(config, 'FLAT_MODE_ENABLED', True) and (regime_type == 'FLAT' or trend_regime == 'FLAT'):
+                flat_zscore_threshold = getattr(config, 'FLAT_ZSCORE_THRESHOLD', 4.0)
+                if zscore and zscore >= flat_zscore_threshold:
+                    flat_mode_active = True
+                    # Используем минимальный OBI для флэта
+                    obi_threshold = getattr(config, 'FLAT_OBI_THRESHOLD', 1.0)
+                elif zscore and zscore >= 3.0:
+                    # Ослабляем требования для средних всплесков во флэте
+                    obi_threshold = max(1.0, obi_threshold * 0.95)  # Снижаем на 5%
+            
             # В сильном тренде ослабляем требования к OBI
-            if regime_type in ['TRENDING_UP', 'TRENDING_DOWN']:
+            if not flat_mode_active and regime_type in ['TRENDING_UP', 'TRENDING_DOWN']:
                 obi_threshold = max(1.0, obi_threshold * 0.9)  # Снижаем на 10%
-            # Во флэте усиливаем требования
-            elif regime_type == 'FLAT':
+            # Во флэте без Flat Mode усиливаем требования
+            elif not flat_mode_active and regime_type == 'FLAT':
                 obi_threshold = obi_threshold * 1.2  # Увеличиваем на 20%
 
         # Проверка дисбаланса стакана
+        filter_results['obi_check'] = {
+            'enabled': config.CHECK_ORDERBOOK,
+            'ob_ratio': ob_ratio,
+            'threshold': obi_threshold,
+            'passed': not config.CHECK_ORDERBOOK or ob_ratio >= obi_threshold
+        }
         if config.CHECK_ORDERBOOK and ob_ratio < obi_threshold:
+            rejection_reasons.append(f"OB Bearish ({ob_ratio:.2f} < {obi_threshold:.2f})")
             return None, f"OB Bearish ({ob_ratio:.2f})"
 
         # Проверка тренда (мульти-таймфрейм)
         trend_data = await self.check_global_trend(symbol, timeframes=['1h', '4h'])
         
-        # Проверка дневного тренда (если включено)
-        if getattr(config, 'CHECK_DAILY_TREND', True):
+        # Проверка дневного тренда (если включено) с условным bypass
+        daily_trend_bypass = False
+        if zscore and zscore >= getattr(config, 'DAILY_TREND_BYPASS_ZSCORE', 4.0):
+            daily_trend_bypass = True
+        if flat_mode_active:
+            daily_trend_bypass = True
+        
+        if getattr(config, 'CHECK_DAILY_TREND', True) and not daily_trend_bypass:
             try:
                 ema_1d = await ManualTA.get_ema_mtf(self.exchange, symbol, ['1d'], period=config.EMA_PERIOD)
                 if '1d' in ema_1d:
@@ -311,9 +352,21 @@ class SignalProcessor:
                     if candles_1d:
                         current_price = candles_1d[-1][4]  # close price
                         ema_1d_value = ema_1d['1d']
-                        if getattr(config, 'REJECT_AGAINST_DAILY_TREND', True):
-                            if current_price < ema_1d_value:
+                        reject_against_daily = getattr(config, 'REJECT_AGAINST_DAILY_TREND', True)
+                        warn_only = getattr(config, 'DAILY_TREND_WARN_ONLY', False)
+                        
+                        if current_price < ema_1d_value:
+                            filter_results['daily_trend'] = {
+                            'price': current_price,
+                            'ema_1d': ema_1d_value,
+                            'is_above_ema': current_price >= ema_1d_value,
+                            'bypass': daily_trend_bypass
+                        }
+                        if current_price < ema_1d_value:
+                            if reject_against_daily and not warn_only:
+                                rejection_reasons.append(f"Against Daily Trend (Price {current_price:.6f} < EMA200 1d {ema_1d_value:.6f})")
                                 return None, f"Against Daily Trend (Price < EMA200 1d)"
+                            # Если warn_only=True, только предупреждаем, но не отклоняем
             except Exception:
                 pass
         
@@ -324,10 +377,19 @@ class SignalProcessor:
                 # Ослабляем сигнал, но не отклоняем полностью
                 pass  # Можно добавить снижение score в будущем
 
-        # Общая проверка тренда
+        # Общая проверка тренда (с bypass для Flat Mode)
         overall_trend = trend_data.get('overall_trend', 'NEUTRAL')
+        filter_results['trend_check'] = {
+            'overall_trend': overall_trend,
+            'trend_data': trend_data,
+            'flat_mode_active': flat_mode_active,
+            'flat_ignore_trend': flat_mode_active and getattr(config, 'FLAT_IGNORE_TREND_CHECK', True)
+        }
         if overall_trend == 'BEARISH':
-            return None, f"Bearish Trend"
+            # В Flat Mode с сильным всплеском разрешаем вход даже при BEARISH тренде
+            if not (flat_mode_active and getattr(config, 'FLAT_IGNORE_TREND_CHECK', True)):
+                rejection_reasons.append(f"Bearish Trend")
+                return None, f"Bearish Trend"
 
         # Получение свечей для TA
         candles = await self.exchange.fetch_ohlcv(
@@ -344,25 +406,38 @@ class SignalProcessor:
         atr = ManualTA.calculate_atr(df).iloc[-1]
         price = df['close'].iloc[-1]
         
-        # Адаптивный порог RSI в зависимости от режима рынка
+        # Адаптивный порог RSI в зависимости от режима рынка и Flat Mode
         rsi_limit = config.RSI_LIMIT
         if market_regime:
             regime_type = market_regime.get('regime', '')
             trend_regime = market_regime.get('trend_regime', '')
+            
+            # Flat Mode: используем специальный RSI лимит
+            if flat_mode_active:
+                rsi_limit = getattr(config, 'FLAT_RSI_LIMIT', 75)
             # В сильном тренде ослабляем требования к RSI
-            if regime_type in ['TRENDING_UP', 'TRENDING_DOWN'] or trend_regime in ['TRENDING_UP', 'TRENDING_DOWN']:
+            elif regime_type in ['TRENDING_UP', 'TRENDING_DOWN'] or trend_regime in ['TRENDING_UP', 'TRENDING_DOWN']:
                 rsi_limit = getattr(config, 'TREND_RSI_LIMIT_LOOSE', 75)
-            # Во флэте ужесточаем требования
+            # Во флэте без Flat Mode ужесточаем требования
             elif regime_type == 'FLAT' or trend_regime == 'FLAT':
                 rsi_limit = getattr(config, 'FLAT_RSI_LIMIT_STRICT', 65)
         
         # Проверка RSI
+        filter_results['rsi_check'] = {
+            'enabled': config.CHECK_RSI,
+            'rsi': rsi,
+            'limit': rsi_limit,
+            'passed': not config.CHECK_RSI or rsi <= rsi_limit
+        }
         if config.CHECK_RSI and rsi > rsi_limit: 
+            rejection_reasons.append(f"RSI Overheated ({rsi:.1f} > {rsi_limit})")
             return None, f"RSI Overheated ({rsi:.1f} > {rsi_limit})"
 
         # Проверка инфляции
         is_supply_safe, supply_msg = await self.supply_monitor.check_inflation(symbol)
+        filter_results['supply_check'] = {'passed': is_supply_safe, 'reason': supply_msg}
         if not is_supply_safe: 
+            rejection_reasons.append(supply_msg)
             return None, supply_msg
 
         # Адаптивный ATR multiplier в зависимости от волатильности
@@ -406,6 +481,11 @@ class SignalProcessor:
             multi_tp=multi_tp
         )
 
+        # Добавляем информацию о фильтрах в контекст
+        filter_results['zscore'] = zscore
+        filter_results['market_regime'] = market_regime.get('regime', 'UNKNOWN') if market_regime else 'UNKNOWN'
+        filter_results['flat_mode_active'] = flat_mode_active
+        
         return {
             'price': price,
             'rsi': rsi,
@@ -415,6 +495,10 @@ class SignalProcessor:
             'plan': plan,
             'market_regime': market_regime.get('regime', 'UNKNOWN') if market_regime else 'UNKNOWN',
             'trend_data': trend_data,
-            'structural_levels': structural_levels
+            'structural_levels': structural_levels,
+            'zscore': zscore,
+            'flat_mode_active': flat_mode_active,
+            'filter_results': filter_results,
+            'rejection_reasons': rejection_reasons
         }, "OK"
 

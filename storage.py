@@ -35,9 +35,25 @@ class Storage:
             vol_delta REAL,
             price_jump REAL,
             decision TEXT,
-            reason TEXT
+            reason TEXT,
+            zscore REAL,
+            rejection_reasons TEXT,
+            filter_results TEXT
         )
         """)
+        # Миграция: добавляем новые колонки если их нет
+        try:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN zscore REAL")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN rejection_reasons TEXT")
+        except:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN filter_results TEXT")
+        except:
+            pass
         self.conn.execute("""
         CREATE TABLE IF NOT EXISTS trades (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,7 +135,10 @@ class Storage:
                    price_jump: float, decision: str, reason: str,
                    market_regime: Optional[str] = None, trend_1h: Optional[str] = None,
                    trend_4h: Optional[str] = None, spike_cluster_count: Optional[int] = None,
-                   obi_improvement: Optional[bool] = None):
+                   obi_improvement: Optional[bool] = None,
+                   zscore: Optional[float] = None,
+                   rejection_reasons: Optional[Dict[str, Any]] = None,
+                   filter_results: Optional[Dict[str, Any]] = None):
         # Добавляем новые поля в reason если они есть (для обратной совместимости)
         enhanced_reason = reason
         if market_regime:
@@ -133,10 +152,17 @@ class Storage:
         if obi_improvement:
             enhanced_reason += " | OBI↑"
         
+        # Сериализация JSON полей
+        import json
+        rejection_reasons_json = json.dumps(rejection_reasons) if rejection_reasons else None
+        filter_results_json = json.dumps(filter_results) if filter_results else None
+        
         self.conn.execute(
-            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, decision, enhanced_reason)
+            """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+               decision, reason, zscore, rejection_reasons, filter_results)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
+             decision, enhanced_reason, zscore, rejection_reasons_json, filter_results_json)
         )
         self.conn.commit()
 

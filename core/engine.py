@@ -239,13 +239,20 @@ class TradingEngine:
                     # Получить orderbook один раз (используется для OBI и цены)
                     ob = self.orderbook_manager.get_or_create(symbol)
                     
-                    # Проверка кластеризации всплесков (если включено)
+                    # Проверка кластеризации всплесков (если включено) с адаптивной логикой
                     spike_cluster_enabled = getattr(config, 'SPIKE_CLUSTER_ENABLED', True)
                     is_cluster = False
                     spike_cluster_count = 0
                     obi_improvement = False
+                    adaptive_clustering = getattr(config, 'SPIKE_CLUSTER_ADAPTIVE', True)
+                    cluster_bypass_threshold = getattr(config, 'SPIKE_CLUSTER_ZSCORE_BYPASS', 4.5)
                     
-                    if spike_cluster_enabled:
+                    # Bypass кластеризации для экстремальных всплесков
+                    bypass_cluster = False
+                    if adaptive_clustering and zscore and zscore >= cluster_bypass_threshold:
+                        bypass_cluster = True
+                    
+                    if spike_cluster_enabled and not bypass_cluster:
                         is_cluster = self.volume_spike_detector.is_spike_cluster(symbol)
                         spike_cluster_count = self.volume_spike_detector.get_spike_count(symbol)
                         
@@ -258,13 +265,22 @@ class TradingEngine:
                                 obi_improvement = True
                             self.previous_obi[symbol] = current_obi
                         
-                        # Разрешить сигнал только если:
-                        # 1. Есть кластер всплесков (≥2 за окно)
-                        # 2. ИЛИ одиночный всплеск + улучшение OBI (если включено)
-                        spike_with_obi_enabled = getattr(config, 'SPIKE_WITH_OBI_IMPROVEMENT_ENABLED', True)
-                        if not is_cluster and not (spike_with_obi_enabled and obi_improvement):
-                            # Пропустить одиночный всплеск без улучшения OBI
-                            continue
+                        # Адаптивная логика: для средних всплесков (3.5 < zscore < 4.5) требуем OBI improvement
+                        if adaptive_clustering and zscore:
+                            if zscore > 3.5:
+                                # Разрешить одиночный всплеск с улучшением OBI
+                                spike_with_obi_enabled = getattr(config, 'SPIKE_WITH_OBI_IMPROVEMENT_ENABLED', True)
+                                if not is_cluster and not (spike_with_obi_enabled and obi_improvement):
+                                    continue
+                            else:
+                                # Для слабых всплесков (zscore <= 3.5) требуем кластер
+                                if not is_cluster:
+                                    continue
+                        else:
+                            # Стандартная логика: требуем кластер ИЛИ OBI improvement
+                            spike_with_obi_enabled = getattr(config, 'SPIKE_WITH_OBI_IMPROVEMENT_ENABLED', True)
+                            if not is_cluster and not (spike_with_obi_enabled and obi_improvement):
+                                continue
                     
                     # Увеличиваем счетчик всплесков для авторанжирования
                     if getattr(config, 'AUTO_RANK_SYMBOLS', False):
@@ -299,11 +315,15 @@ class TradingEngine:
                         obi_info = " | OBI↑" if obi_improvement else ""
                         print(f"{Fore.CYAN}⚡ {trigger_msg} (Z={zscore:.2f}): {symbol} | Объем: ${volume:,.0f}{cluster_info}{obi_info}{Style.RESET_ALL}")
                     
-                    # Полный анализ контекста
+                    # Полный анализ контекста (передаем zscore)
                     percentage = 0.0  # В WebSocket режиме процент берем из другого источника
                     context, reason = await self.signal_processor.analyze_full_context(
-                        symbol, percentage, self.dynamic_blacklist
+                        symbol, percentage, self.dynamic_blacklist, zscore=zscore
                     )
+                    
+                    # Получить rejection_reasons и filter_results из контекста (если есть)
+                    rejection_reasons = context.get('rejection_reasons', []) if context else []
+                    filter_results = context.get('filter_results', {}) if context else {}
                     
                     if context:
                         if config.CONSOLE_LOG:
@@ -330,8 +350,14 @@ class TradingEngine:
                             trend_1h="UP" if trend_1h else "DOWN" if trend_1h is False else "UNKNOWN",
                             trend_4h="UP" if trend_4h else "DOWN" if trend_4h is False else "UNKNOWN",
                             spike_cluster_count=spike_cluster_count,
-                            obi_improvement=obi_improvement
+                            obi_improvement=obi_improvement,
+                            zscore=zscore,
+                            rejection_reasons={'reasons': rejection_reasons} if rejection_reasons else None,
+                            filter_results=filter_results if filter_results else None
                         )
+                        
+                        # Добавить zscore в plan для использования в execute_trade
+                        context['plan']['zscore'] = zscore
                         
                         # Отправить сигнал в очередь исполнения
                         await self.executor.execution_queue.put_signal(
@@ -353,7 +379,10 @@ class TradingEngine:
                             decision="rejected",
                             reason=reason,
                             spike_cluster_count=spike_cluster_count,
-                            obi_improvement=obi_improvement
+                            obi_improvement=obi_improvement,
+                            zscore=zscore,
+                            rejection_reasons={'reasons': rejection_reasons} if rejection_reasons else None,
+                            filter_results=filter_results if filter_results else None
                         )
                         if config.CONSOLE_LOG and "Penalty" not in reason:
                             print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")
@@ -451,9 +480,14 @@ class TradingEngine:
                         print(f"{Fore.CYAN}⚡ Триггер ({trigger_msg}): {symbol:<10} | "
                               f"Прирост объема: ${vol_delta:,.0f} | Прыжок цены: {price_delta_percent:.2f}%{Style.RESET_ALL}")
                     
+                    # В REST режиме zscore не рассчитывается, передаем None
                     context, reason = await signal_processor.analyze_full_context(
-                        symbol, percentage, self.dynamic_blacklist
+                        symbol, percentage, self.dynamic_blacklist, zscore=None
                     )
+                    
+                    # Получить rejection_reasons и filter_results из контекста (если есть)
+                    rejection_reasons = context.get('rejection_reasons', []) if context else []
+                    filter_results = context.get('filter_results', {}) if context else {}
                     
                     if context:
                         if config.CONSOLE_LOG:
@@ -487,7 +521,10 @@ class TradingEngine:
                             vol_delta=vol_delta,
                             price_jump=price_delta_percent,
                             decision="rejected",
-                            reason=reason
+                            reason=reason,
+                            zscore=None,  # В REST режиме zscore не рассчитывается
+                            rejection_reasons={'reasons': rejection_reasons} if rejection_reasons else None,
+                            filter_results=filter_results if filter_results else None
                         )
                         if config.CONSOLE_LOG and "Penalty" not in reason:
                             print(f"{Fore.YELLOW}   >>> 🚫 Отказ по фильтрам: {reason}{Style.RESET_ALL}")

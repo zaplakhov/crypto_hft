@@ -194,3 +194,30 @@ TP2_SIZE = float(os.getenv("TP2_SIZE", "0.5"))  # Доля позиции для
 TP1_ATR_MULTIPLIER = float(os.getenv("TP1_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для TP1
 TP2_ATR_MULTIPLIER = float(os.getenv("TP2_ATR_MULTIPLIER", "2.5"))  # Множитель ATR для TP2
 SL_AFTER_TP1_PCT = float(os.getenv("SL_AFTER_TP1_PCT", "0.3"))  # Процент прибыли для SL после TP1 (от entry)
+
+# ==========================================
+# 🔧 FILTER CALIBRATION (Phase 1-2)
+# ==========================================
+# Flat Mode (Phase 1-2 Calibration)
+FLAT_MODE_ENABLED = env_flag("FLAT_MODE_ENABLED", True)  # Включить специальную логику для флэта
+FLAT_ZSCORE_THRESHOLD = float(os.getenv("FLAT_ZSCORE_THRESHOLD", "4.0"))  # Порог Z-Score для флэта
+FLAT_OBI_THRESHOLD = float(os.getenv("FLAT_OBI_THRESHOLD", "1.0"))  # Минимальный OBI для флэта
+FLAT_RSI_LIMIT = float(os.getenv("FLAT_RSI_LIMIT", "75"))  # RSI лимит для флэта
+FLAT_IGNORE_TREND_CHECK = env_flag("FLAT_IGNORE_TREND_CHECK", True)  # Игнорировать проверку тренда во флэте
+
+# Pullback Bypass (Phase 2 Calibration)
+EXTREME_ZSCORE_THRESHOLD = float(os.getenv("EXTREME_ZSCORE_THRESHOLD", "5.0"))  # Порог для bypass pullback
+PULLBACK_BYPASS_ENABLED = env_flag("PULLBACK_BYPASS_ENABLED", True)  # Включить bypass для экстремальных сигналов
+
+# Adaptive Spike Clustering (Phase 1 Calibration)
+SPIKE_CLUSTER_ZSCORE_BYPASS = float(os.getenv("SPIKE_CLUSTER_ZSCORE_BYPASS", "4.5"))  # Порог для bypass кластеризации
+SPIKE_CLUSTER_ADAPTIVE = env_flag("SPIKE_CLUSTER_ADAPTIVE", True)  # Включить адаптивную кластеризацию
+
+# Daily Trend Check (Phase 1 Calibration)
+DAILY_TREND_BYPASS_ZSCORE = float(os.getenv("DAILY_TREND_BYPASS_ZSCORE", "4.0"))  # Порог для bypass проверки дневного тренда
+DAILY_TREND_WARN_ONLY = env_flag("DAILY_TREND_WARN_ONLY", False)  # Только предупреждать вместо отклонения
+
+# Z-Score Improvements (Phase 1 Calibration)
+ZSCORE_ADAPTIVE_WINDOW = env_flag("ZSCORE_ADAPTIVE_WINDOW", True)  # Включить адаптивное окно
+ZSCORE_LOW_VOLUME_THRESHOLD = float(os.getenv("ZSCORE_LOW_VOLUME_THRESHOLD", "1000"))  # Порог низкого объема (USDT)
+ZSCORE_USE_MEDIAN = env_flag("ZSCORE_USE_MEDIAN", False)  # Использовать медиану вместо среднего

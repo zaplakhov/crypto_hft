@@ -417,6 +417,26 @@ Crypro HFT — это **HFT-скальпер для USDT-перпетуалов 
    - создаётся запись в `signals` (таблица БД) с метаданными (режим рынка, тренды, кластер);
    - сигнал попадает в `ExecutionQueue` на исполнение.
 
+#### Калибровка фильтров (Phase 1–2)
+
+Поведение фильтров можно тонко настраивать через параметры в `config.py`:
+
+- **Flat Mode**:
+  - `FLAT_MODE_ENABLED`, `FLAT_ZSCORE_THRESHOLD`, `FLAT_OBI_THRESHOLD`, `FLAT_RSI_LIMIT`, `FLAT_IGNORE_TREND_CHECK`
+  - Во флэте при сильных всплесках (большой Z-Score) ослабляются требования к OBI/RSI и проверке тренда.
+- **Кластеризация всплесков**:
+  - `SPIKE_CLUSTER_ADAPTIVE`, `SPIKE_CLUSTER_ZSCORE_BYPASS`
+  - Для очень сильных всплесков допускается одиночный спайк без кластера, для средних — нужен OBI improvement.
+- **Проверка дневного тренда**:
+  - `DAILY_TREND_BYPASS_ZSCORE`, `DAILY_TREND_WARN_ONLY`
+  - При экстремальном Z-Score или во флэте можно ослабить/отключить жёсткий запрет торговать против D1.
+- **Pullback entry**:
+  - `PULLBACK_ENTRY_ENABLED`, `EXTREME_ZSCORE_THRESHOLD`, `PULLBACK_BYPASS_ENABLED`
+  - Для экстремальных сигналов бот входит сразу (без отката), для умеренных — ждёт pullback к EMA.
+- **Расчёт Z-Score**:
+  - `ZSCORE_ADAPTIVE_WINDOW`, `ZSCORE_LOW_VOLUME_THRESHOLD`, `ZSCORE_USE_MEDIAN`
+  - В условиях низкой активности Z-Score считается более устойчиво (при необходимости с медианой).
+
 ### Как работает исполнение сделок (paper trading)
 
 Файл: `core/execution.py` (`ExecutionEngine`).
