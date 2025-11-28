@@ -1069,6 +1069,18 @@ class TradingEngine:
                     if hasattr(self, 'websocket_client') and self.websocket_client:
                         await self.websocket_client.update_subscriptions(new_symbols)
                         
+                        # Очищаем sliding_window и volume_spike_detector от символов, от которых отписались
+                        new_symbols_set_for_cleanup = set(new_symbols)
+                        if hasattr(self, 'sliding_window') and self.sliding_window:
+                            removed_count = self.sliding_window.remove_symbols_not_in_list(new_symbols_set_for_cleanup)
+                            if removed_count > 0 and config.CONSOLE_LOG:
+                                print(f"{Fore.YELLOW}🧹 Очищено {removed_count} символов из sliding_window{Style.RESET_ALL}")
+                        
+                        if hasattr(self, 'volume_spike_detector') and self.volume_spike_detector:
+                            removed_count = self.volume_spike_detector.remove_symbols_not_in_list(new_symbols_set_for_cleanup)
+                            if removed_count > 0 and config.CONSOLE_LOG:
+                                print(f"{Fore.YELLOW}🧹 Очищено {removed_count} символов из volume_spike_detector{Style.RESET_ALL}")
+                        
                         if config.CONSOLE_LOG:
                             print(f"{Fore.GREEN}✅ Обновлены подписки: {len(new_symbols)} символов{Style.RESET_ALL}")
                             print(f"{Fore.CYAN}   Новые символы: {', '.join([s.split(':')[0] for s in new_symbols[:10]])}{'...' if len(new_symbols) > 10 else ''}{Style.RESET_ALL}")

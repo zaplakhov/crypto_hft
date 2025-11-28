@@ -174,4 +174,26 @@ class MultiSymbolSlidingWindow:
             symbol: window.get_volume(current_time)
             for symbol, window in self.windows.items()
         }
+    
+    def remove_symbol(self, symbol: str):
+        """
+        Удалить символ из sliding window.
+        
+        Args:
+            symbol: Символ для удаления
+        """
+        if symbol in self.windows:
+            del self.windows[symbol]
+    
+    def remove_symbols_not_in_list(self, active_symbols: set):
+        """
+        Удалить все символы, которых нет в списке активных.
+        
+        Args:
+            active_symbols: Множество активных символов
+        """
+        symbols_to_remove = [s for s in self.windows.keys() if s not in active_symbols]
+        for symbol in symbols_to_remove:
+            self.remove_symbol(symbol)
+        return len(symbols_to_remove)
 

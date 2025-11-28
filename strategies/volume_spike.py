@@ -292,4 +292,34 @@ class VolumeSpikeDetector:
             'first_spike': first_spike,
             'last_spike': last_spike
         }
+    
+    def remove_symbol(self, symbol: str):
+        """
+        Удалить символ из детектора (очистить всю историю).
+        
+        Args:
+            symbol: Символ для удаления
+        """
+        if symbol in self.volume_history:
+            del self.volume_history[symbol]
+        if symbol in self.current_zscores:
+            del self.current_zscores[symbol]
+        if symbol in self.spike_history:
+            del self.spike_history[symbol]
+    
+    def remove_symbols_not_in_list(self, active_symbols: set):
+        """
+        Удалить все символы, которых нет в списке активных.
+        
+        Args:
+            active_symbols: Множество активных символов
+            
+        Returns:
+            Количество удаленных символов
+        """
+        all_symbols = set(self.volume_history.keys()) | set(self.current_zscores.keys()) | set(self.spike_history.keys())
+        symbols_to_remove = all_symbols - active_symbols
+        for symbol in symbols_to_remove:
+            self.remove_symbol(symbol)
+        return len(symbols_to_remove)
 
