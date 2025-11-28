@@ -163,8 +163,51 @@ class Storage:
         
         # Сериализация JSON полей
         import json
-        rejection_reasons_json = json.dumps(rejection_reasons) if rejection_reasons else None
-        filter_results_json = json.dumps(filter_results) if filter_results else None
+        try:
+            import numpy as np
+            HAS_NUMPY = True
+        except ImportError:
+            HAS_NUMPY = False
+            np = None
+        
+        def convert_to_native(obj):
+            """Конвертирует numpy типы в стандартные Python типы для JSON сериализации."""
+            if HAS_NUMPY:
+                if isinstance(obj, (np.integer, np.int64, np.int32)):
+                    return int(obj)
+                elif isinstance(obj, (np.floating, np.float64, np.float32)):
+                    return float(obj)
+                elif isinstance(obj, np.bool_):
+                    return bool(obj)
+                elif isinstance(obj, np.ndarray):
+                    return obj.tolist()
+            # Обработка стандартных типов и вложенных структур
+            if isinstance(obj, bool):
+                return bool(obj)
+            elif isinstance(obj, dict):
+                return {key: convert_to_native(value) for key, value in obj.items()}
+            elif isinstance(obj, (list, tuple)):
+                return [convert_to_native(item) for item in obj]
+            return obj
+        
+        rejection_reasons_json = None
+        filter_results_json = None
+        
+        if rejection_reasons:
+            try:
+                rejection_reasons_converted = convert_to_native(rejection_reasons)
+                rejection_reasons_json = json.dumps(rejection_reasons_converted)
+            except (TypeError, ValueError) as e:
+                # Если не удалось сериализовать, сохраняем как строку
+                rejection_reasons_json = json.dumps({"error": str(e), "raw": str(rejection_reasons)})
+        
+        if filter_results:
+            try:
+                filter_results_converted = convert_to_native(filter_results)
+                filter_results_json = json.dumps(filter_results_converted)
+            except (TypeError, ValueError) as e:
+                # Если не удалось сериализовать, сохраняем как строку
+                filter_results_json = json.dumps({"error": str(e), "raw": str(filter_results)})
         
         self.conn.execute(
             """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
