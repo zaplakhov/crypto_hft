@@ -880,7 +880,11 @@ class TradingEngine:
         ignore_list = getattr(config, 'IGNORE_LIST', [])
         
         # Получаем все символы: из sliding_window + все доступные с биржи (для новых символов)
-        symbols_to_rank = set(all_volumes.keys())
+        # ВАЖНО: фильтруем IGNORE_LIST для символов из sliding_window
+        symbols_to_rank = set()
+        for symbol in all_volumes.keys():
+            if symbol not in ignore_list:
+                symbols_to_rank.add(symbol)
         
         # Добавляем все доступные символы с биржи, которые проходят фильтры
         for symbol, ticker in tickers.items():
@@ -894,6 +898,10 @@ class TradingEngine:
         
         # Ранжируем все символы
         for symbol in symbols_to_rank:
+            # Дополнительная проверка IGNORE_LIST (на случай если что-то пропустили)
+            if symbol in ignore_list:
+                continue
+            
             # Получаем объем из sliding_window (может быть 0 для новых символов)
             volume = all_volumes.get(symbol, 0.0)
             

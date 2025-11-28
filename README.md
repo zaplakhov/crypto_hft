@@ -1052,7 +1052,7 @@ sudo systemctl status crypto_hft.service
 ```bash
 alias sgupdate='cd /opt/crypto_hft && git pull --rebase origin main && sudo systemctl restart crypto_hft.service'
 alias sglog='journalctl -u crypto_hft.service -f -o cat'
-alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -vE '(WebSocket Dashboard|WS:.*symbols|Latency:.*Positions:)'"
+alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -vE '(🔍|📡|ℹ️|WebSocket Dashboard|проверка|пропускаю|условия не выполнены|Список символов не изменился)'"
 ```
 
 ## 🔧 Разработка
