@@ -327,4 +327,44 @@ class RiskManager:
             'tp2_size': tp2_size,
             'sl_after_tp1': sl_after_tp1
         }
+    
+    @staticmethod
+    def calculate_mean_reversion_plan(price: float, ema: float, atr: float, 
+                                     side: str, atr_multiplier: float = 1.5) -> Dict:
+        """
+        Рассчитывает план для Mean Reversion стратегии.
+        
+        Args:
+            price: Текущая цена входа
+            ema: Значение EMA (среднее значение)
+            atr: Average True Range
+            side: Направление сделки ('buy' или 'sell')
+            atr_multiplier: Множитель ATR для SL
+            
+        Returns:
+            dict: {
+                'stop_loss': float,
+                'take_profit': float,  # EMA (цель отката)
+                'risk_pct': float,
+                'plan_mode': 'mean_reversion'
+            }
+        """
+        if side == 'buy':
+            # Покупка: цена ниже EMA, ожидаем откат к EMA
+            take_profit = ema
+            stop_loss = price - (atr * atr_multiplier)
+        else:  # sell
+            # Продажа: цена выше EMA, ожидаем откат к EMA
+            take_profit = ema
+            stop_loss = price + (atr * atr_multiplier)
+        
+        risk = abs(price - stop_loss)
+        risk_pct = (risk / price) * 100 if price > 0 else 0.0
+        
+        return {
+            'stop_loss': stop_loss,
+            'take_profit': take_profit,
+            'risk_pct': risk_pct,
+            'plan_mode': 'mean_reversion'
+        }
 

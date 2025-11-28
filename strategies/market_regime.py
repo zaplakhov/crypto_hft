@@ -315,4 +315,110 @@ class MarketRegimeDetector:
             'timeframes': {},
             'overall_strength': 0.0
         }
+    
+    async def has_clear_range(self, symbol: str, exchange, lookback: int = None, 
+                              min_width_pct: float = None) -> Dict[str, Any]:
+        """
+        Проверить наличие четкого диапазона (range) для торговли.
+        
+        Args:
+            symbol: Символ для анализа
+            exchange: Exchange объект
+            lookback: Количество свечей для анализа (по умолчанию из config)
+            min_width_pct: Минимальная ширина диапазона в % (по умолчанию из config)
+            
+        Returns:
+            dict: {
+                'has_range': bool,
+                'support': float,  # уровень поддержки
+                'resistance': float,  # уровень сопротивления
+                'width_pct': float,  # ширина диапазона в %
+                'current_price': float,
+                'distance_to_support_pct': float,
+                'distance_to_resistance_pct': float
+            }
+        """
+        import config
+        from strategies.structural_levels import StructuralLevelsDetector
+        
+        if lookback is None:
+            lookback = getattr(config, 'RANGE_LOOKBACK', 50)
+        if min_width_pct is None:
+            min_width_pct = getattr(config, 'RANGE_MIN_WIDTH_PCT', 0.5)
+        
+        try:
+            # Получаем свечи
+            candles = await exchange.fetch_ohlcv(symbol, timeframe=config.TIMEFRAME, limit=lookback + 10)
+            if not candles or len(candles) < 20:
+                return {
+                    'has_range': False,
+                    'support': 0.0,
+                    'resistance': 0.0,
+                    'width_pct': 0.0,
+                    'current_price': 0.0,
+                    'distance_to_support_pct': 0.0,
+                    'distance_to_resistance_pct': 0.0
+                }
+            
+            df = pd.DataFrame(candles, columns=['time', 'open', 'high', 'low', 'close', 'volume'])
+            current_price = df['close'].iloc[-1]
+            
+            # Получаем структурные уровни
+            structural_levels = StructuralLevelsDetector.get_all_levels(
+                df,
+                lookback=lookback,
+                swing_period=getattr(config, 'SWING_PERIOD', 3),
+                num_volume_levels=getattr(config, 'VOLUME_LEVELS_COUNT', 5)
+            )
+            
+            # Находим уровни поддержки и сопротивления
+            swing_lows = structural_levels.get('swing_lows', [])
+            swing_highs = structural_levels.get('swing_highs', [])
+            recent_low = structural_levels.get('recent_low', current_price * 0.95)
+            recent_high = structural_levels.get('recent_high', current_price * 1.05)
+            
+            # Определяем поддержку (ближайший уровень ниже цены)
+            support_candidates = [low for low in swing_lows if low < current_price]
+            if support_candidates:
+                support = max(support_candidates)  # Ближайший к цене снизу
+            else:
+                support = recent_low if recent_low < current_price else current_price * 0.98
+            
+            # Определяем сопротивление (ближайший уровень выше цены)
+            resistance_candidates = [high for high in swing_highs if high > current_price]
+            if resistance_candidates:
+                resistance = min(resistance_candidates)  # Ближайший к цене сверху
+            else:
+                resistance = recent_high if recent_high > current_price else current_price * 1.02
+            
+            # Проверяем ширину диапазона
+            width_pct = ((resistance - support) / current_price) * 100
+            
+            # Проверяем, что диапазон достаточно широкий
+            has_range = width_pct >= min_width_pct and support < current_price < resistance
+            
+            # Расстояния до границ
+            distance_to_support_pct = ((current_price - support) / current_price) * 100
+            distance_to_resistance_pct = ((resistance - current_price) / current_price) * 100
+            
+            return {
+                'has_range': has_range,
+                'support': float(support),
+                'resistance': float(resistance),
+                'width_pct': float(width_pct),
+                'current_price': float(current_price),
+                'distance_to_support_pct': float(distance_to_support_pct),
+                'distance_to_resistance_pct': float(distance_to_resistance_pct)
+            }
+        except Exception:
+            return {
+                'has_range': False,
+                'support': 0.0,
+                'resistance': 0.0,
+                'width_pct': 0.0,
+                'current_price': 0.0,
+                'distance_to_support_pct': 0.0,
+                'distance_to_resistance_pct': 0.0
+            }
+
 

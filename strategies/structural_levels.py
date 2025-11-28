@@ -180,3 +180,4 @@ class StructuralLevelsDetector:
             'recent_low': extremes['recent_low']
         }
 
+

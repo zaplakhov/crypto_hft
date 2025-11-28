@@ -67,6 +67,9 @@ class TradingEngine:
         
         # Использовать WebSocket или REST
         self.use_websocket = getattr(config, 'USE_WEBSOCKET', False)
+        
+        # Strategy Router (инициализируется после WebSocket компонентов)
+        self.strategy_router = None
     
     def resume(self):
         """Возобновить работу."""
@@ -107,6 +110,26 @@ class TradingEngine:
         
         # Для авторанжирования: счетчик всплесков по символам
         self.symbol_spike_count = {}  # {symbol: count} - количество всплесков за период
+        
+        # Инициализация Strategy Router
+        from strategies.strategy_router import StrategyRouter
+        from strategies.spike_strategy import SpikeStrategy
+        from strategies.range_trading import RangeTradingStrategy
+        from strategies.mean_reversion import MeanReversionStrategy
+        from strategies.micro_trend import MicroTrendStrategy
+        self.strategy_router = StrategyRouter()
+        spike_strategy = SpikeStrategy(
+            self.volume_spike_detector,
+            self.signal_processor,
+            self.orderbook_manager
+        )
+        self.strategy_router.register_strategy(spike_strategy)
+        range_strategy = RangeTradingStrategy(self.exchange, self.signal_processor)
+        self.strategy_router.register_strategy(range_strategy)
+        mean_reversion_strategy = MeanReversionStrategy(self.exchange, self.signal_processor)
+        self.strategy_router.register_strategy(mean_reversion_strategy)
+        micro_trend_strategy = MicroTrendStrategy(self.exchange, self.signal_processor, self.sliding_window)
+        self.strategy_router.register_strategy(micro_trend_strategy)
         
         # Callbacks для WebSocket
         async def handle_trade(data):
@@ -220,6 +243,10 @@ class TradingEngine:
                 # Проверка всех символов на всплески объема
                 all_volumes = self.sliding_window.get_all_volumes(current_time)
                 
+                # Получаем активную стратегию
+                active_strategy = self.strategy_router.get_active_strategy() if self.strategy_router else None
+                active_strategy_name = self.strategy_router.get_active_strategy_name() if self.strategy_router else 'spike'
+                
                 for symbol, volume in all_volumes.items():
                     # Обновить детектор
                     self.volume_spike_detector.update(symbol, current_time)
@@ -227,6 +254,81 @@ class TradingEngine:
                     # Проверить на всплеск
                     is_spike = self.volume_spike_detector.is_spike(symbol)
                     
+                    # Если активна не spike стратегия, используем роутер
+                    if active_strategy_name != 'spike' and active_strategy:
+                        # Получаем режим рынка
+                        market_regime_data = None
+                        if self.signal_processor and self.signal_processor.regime_detector:
+                            try:
+                                market_regime_data = await self.signal_processor.regime_detector.detect_regime(
+                                    symbol, self.exchange, timeframes=['1h', '4h']
+                                )
+                            except Exception:
+                                pass
+                        
+                        # Получаем текущую цену
+                        ob = self.orderbook_manager.get_or_create(symbol)
+                        current_price = ob.get_best_bid() or ob.get_best_ask()
+                        if not current_price:
+                            try:
+                                ticker = await self.exchange.fetch_ticker(symbol)
+                                current_price = ticker['last']
+                            except Exception:
+                                continue
+                        
+                        # Проверка кулдауна
+                        last_alert = self.last_alert_time.get(symbol, 0)
+                        cooldown_seconds = getattr(config, "COOLDOWN_SECONDS", 
+                                                  getattr(config, "COOLDOWN_MINUTES", 0) * 60)
+                        if current_time - last_alert <= cooldown_seconds:
+                            continue
+                        
+                        # Вызываем активную стратегию
+                        context = await active_strategy.analyze(
+                            symbol=symbol,
+                            exchange=self.exchange,
+                            orderbook_manager=self.orderbook_manager,
+                            sliding_window=self.sliding_window,
+                            market_regime=market_regime_data,
+                            current_price=current_price
+                        )
+                        
+                        if context:
+                            # Сигнал найден
+                            trigger_msg = context.get('trigger', active_strategy_name.upper())
+                            strategy_name = context.get('strategy', active_strategy_name)
+                            
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name}{Style.RESET_ALL}")
+                            
+                            # Логируем сигнал
+                            self.storage.log_signal(
+                                symbol=symbol,
+                                trigger=trigger_msg,
+                                price=context['price'],
+                                rsi=context.get('rsi', 0),
+                                ob_ratio=context.get('ob_ratio', 0),
+                                spread=context.get('spread', 0),
+                                vol_delta=volume,
+                                price_jump=0.0,
+                                decision="accepted",
+                                reason="ok",
+                                zscore=None,
+                                rejection_reasons=None,
+                                filter_results=None
+                            )
+                            
+                            # Отправляем в очередь исполнения
+                            await self.executor.execution_queue.put_signal(
+                                symbol, context['plan'], context['price']
+                            )
+                            
+                            self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
+                            self.last_alert_time[symbol] = current_time
+                        
+                        continue  # Пропускаем spike логику для других стратегий
+                    
+                    # Spike стратегия (существующая логика)
                     if not is_spike:
                         continue
                     
@@ -398,8 +500,24 @@ class TradingEngine:
     async def _rest_strategy_loop(self):
         """Цикл анализа стратегии в REST режиме (v16 совместимость)."""
         from strategies.signals import SignalProcessor
+        from strategies.strategy_router import StrategyRouter
+        from strategies.range_trading import RangeTradingStrategy
+        from strategies.mean_reversion import MeanReversionStrategy
+        from strategies.micro_trend import MicroTrendStrategy
         
         signal_processor = SignalProcessor(self.exchange)
+        
+        # Инициализация Strategy Router для REST режима
+        if not self.strategy_router:
+            self.strategy_router = StrategyRouter()
+            # Spike стратегия не используется в REST режиме (нет WebSocket данных)
+            # Регистрируем только другие стратегии
+            range_strategy = RangeTradingStrategy(self.exchange, signal_processor)
+            self.strategy_router.register_strategy(range_strategy)
+            mean_reversion_strategy = MeanReversionStrategy(self.exchange, signal_processor)
+            self.strategy_router.register_strategy(mean_reversion_strategy)
+            micro_trend_strategy = MicroTrendStrategy(self.exchange, signal_processor, None)
+            self.strategy_router.register_strategy(micro_trend_strategy)
         
         while True:
             try:
@@ -446,6 +564,10 @@ class TradingEngine:
             )
             print(f"{Fore.LIGHTBLACK_EX}{header}{Style.RESET_ALL}")
         
+        # Получаем активную стратегию
+        active_strategy = self.strategy_router.get_active_strategy() if self.strategy_router else None
+        active_strategy_name = self.strategy_router.get_active_strategy_name() if self.strategy_router else 'spike'
+        
         for symbol, data in tickers.items():
             current_vol = data['quoteVolume']
             current_price = data['last']
@@ -462,13 +584,71 @@ class TradingEngine:
             if prev_price > 0:
                 price_delta_percent = ((current_price - prev_price) / prev_price) * 100
             
-            # Триггеры
+            # Если активна не spike стратегия, используем роутер
+            if active_strategy_name != 'spike' and active_strategy:
+                # Проверка кулдауна
+                last_alert = self.last_alert_time.get(symbol, 0)
+                cooldown_seconds = getattr(config, "COOLDOWN_SECONDS",
+                                          getattr(config, "COOLDOWN_MINUTES", 0) * 60)
+                if current_ts - last_alert > cooldown_seconds:
+                    # Получаем режим рынка
+                    market_regime_data = None
+                    if signal_processor and signal_processor.regime_detector:
+                        try:
+                            market_regime_data = await signal_processor.regime_detector.detect_regime(
+                                symbol, self.exchange, timeframes=['1h', '4h']
+                            )
+                        except Exception:
+                            pass
+                    
+                    # Вызываем активную стратегию
+                    context = await active_strategy.analyze(
+                        symbol=symbol,
+                        exchange=self.exchange,
+                        orderbook_manager=None,
+                        sliding_window=None,
+                        market_regime=market_regime_data,
+                        current_price=current_price
+                    )
+                    
+                    if context:
+                        # Сигнал найден
+                        trigger_msg = context.get('trigger', active_strategy_name.upper())
+                        strategy_name = context.get('strategy', active_strategy_name)
+                        
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name}{Style.RESET_ALL}")
+                        
+                        # Логируем сигнал
+                        self.storage.log_signal(
+                            symbol=symbol,
+                            trigger=trigger_msg,
+                            price=context['price'],
+                            rsi=context.get('rsi', 0),
+                            ob_ratio=context.get('ob_ratio', 0),
+                            spread=context.get('spread', 0),
+                            vol_delta=0,
+                            price_jump=0.0,
+                            decision="accepted",
+                            reason="ok",
+                            zscore=None,
+                            rejection_reasons=None,
+                            filter_results=None
+                        )
+                        
+                        # Исполняем сделку
+                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'])
+                        if success:
+                            self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
+                            self.last_alert_time[symbol] = current_ts
+            
+            # Триггеры для spike стратегии
             is_volume_spike = (vol_delta > config.SPIKE_THRESHOLD_USDT)
             target_price_jump = getattr(config, 'PRICE_JUMP_PERCENT', 0.2)
             is_price_spike = (price_delta_percent > target_price_jump)
             
-            # Обработка сигнала
-            if (is_volume_spike or is_price_spike) and percentage > 0:
+            # Обработка сигнала spike стратегии (только если активна spike)
+            if active_strategy_name == 'spike' and (is_volume_spike or is_price_spike) and percentage > 0:
                 last_alert = self.last_alert_time.get(symbol, 0)
                 cooldown_seconds = getattr(config, "COOLDOWN_SECONDS",
                                           getattr(config, "COOLDOWN_MINUTES", 0) * 60)

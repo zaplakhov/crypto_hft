@@ -125,6 +125,18 @@ class TelegramController:
             mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
             mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
             
+            # Активная стратегия
+            active_strategy = "spike"
+            if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                active_strategy = self.bot.strategy_router.get_active_strategy_name()
+            strategy_names = {
+                'spike': '⚡ Spike',
+                'range': '📊 Range Trading',
+                'mean_reversion': '🔄 Mean Reversion',
+                'micro_trend': '📈 Micro-Trend'
+            }
+            strategy_display = strategy_names.get(active_strategy, active_strategy)
+            
             # Информация о балансе и позициях
             if config.PAPER_TRADING:
                 free_balance = self.bot.executor.paper_balance
@@ -158,6 +170,7 @@ class TelegramController:
                     f"━━━━━━━━━━━━━━━━━━\n"
                     f"{status_emoji} <b>Состояние:</b> {status_text}\n"
                     f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"🎯 <b>Стратегия:</b> {strategy_display}\n"
                     f"\n"
                     f"<b>💰 Финансы (Paper)</b>\n"
                     f"💵 Свободно: <b>${free_balance:.2f}</b>\n"
@@ -175,6 +188,7 @@ class TelegramController:
                     f"━━━━━━━━━━━━━━━━━━\n"
                     f"{status_emoji} <b>Состояние:</b> {status_text}\n"
                     f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"🎯 <b>Стратегия:</b> {strategy_display}\n"
                     f"💰 <b>Режим:</b> REAL TRADING\n"
                     f"📊 Открыто позиций: <b>{len(self.bot.executor.paper_positions)}</b>"
                 )
@@ -282,6 +296,52 @@ class TelegramController:
             ok = await self.bot.executor.force_close_symbol(target, tickers, reason="tg_close_one")
             await self.send("Закрытие запрошено" if ok else "Позиция не найдена или нет цены")
             return
+        if low.startswith("/strategy"):
+            parts = low.split()
+            if len(parts) == 1:
+                # Показать список доступных стратегий
+                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                    available = self.bot.strategy_router.get_available_strategies()
+                    active = self.bot.strategy_router.get_active_strategy_name()
+                    
+                    strategy_names = {
+                        'spike': '⚡ Spike (всплески объема)',
+                        'range': '📊 Range Trading (торговля в диапазоне)',
+                        'mean_reversion': '🔄 Mean Reversion (откат к среднему)',
+                        'micro_trend': '📈 Micro-Trend (микро-тренды)'
+                    }
+                    
+                    msg = "<b>🎯 Доступные стратегии</b>\n━━━━━━━━━━━━━━━━━━\n"
+                    for name, enabled in available.items():
+                        status = "✅" if enabled else "❌"
+                        display_name = strategy_names.get(name, name)
+                        active_mark = " 👈 <b>АКТИВНА</b>" if name == active else ""
+                        msg += f"{status} {display_name}{active_mark}\n"
+                    
+                    msg += "\n💡 Используйте: <code>/strategy NAME</code> для переключения"
+                    await self.send(msg)
+                else:
+                    await self.send("⚠️ Strategy Router не инициализирован")
+                return
+            else:
+                # Переключить стратегию
+                strategy_name = parts[1].lower()
+                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                    success = self.bot.strategy_router.set_active_strategy(strategy_name)
+                    if success:
+                        strategy_names = {
+                            'spike': '⚡ Spike',
+                            'range': '📊 Range Trading',
+                            'mean_reversion': '🔄 Mean Reversion',
+                            'micro_trend': '📈 Micro-Trend'
+                        }
+                        display_name = strategy_names.get(strategy_name, strategy_name)
+                        await self.send(f"✅ Стратегия переключена на: <b>{display_name}</b>")
+                    else:
+                        await self.send(f"❌ Не удалось переключить стратегию. Проверьте имя или что стратегия включена.")
+                else:
+                    await self.send("⚠️ Strategy Router не инициализирован")
+                return
         if low == "/help":
             help_msg = (
                 "<b>🤖 Команды бота</b>\n"
@@ -291,6 +351,8 @@ class TelegramController:
                 "📊 <code>/status</code> - Статус бота и баланс\n"
                 "📂 <code>/positions</code> - Открытые позиции\n"
                 "📈 <code>/stats</code> - Статистика сигналов и сделок\n"
+                "🎯 <code>/strategy</code> - Список стратегий\n"
+                "🎯 <code>/strategy NAME</code> - Переключить стратегию\n"
                 "🚪 <code>/close SYMBOL</code> - Закрыть позицию\n"
                 "ℹ️ <code>/help</code> - Эта справка"
             )

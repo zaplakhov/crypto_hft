@@ -140,3 +140,4 @@ class EntryOptimizer:
         # Timeout: возвращаем лучшую цену или текущую
         return best_price if best_price < current_price else current_price
 
+

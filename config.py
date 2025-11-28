@@ -221,3 +221,33 @@ DAILY_TREND_WARN_ONLY = env_flag("DAILY_TREND_WARN_ONLY", False)  # Только
 ZSCORE_ADAPTIVE_WINDOW = env_flag("ZSCORE_ADAPTIVE_WINDOW", True)  # Включить адаптивное окно
 ZSCORE_LOW_VOLUME_THRESHOLD = float(os.getenv("ZSCORE_LOW_VOLUME_THRESHOLD", "1000"))  # Порог низкого объема (USDT)
 ZSCORE_USE_MEDIAN = env_flag("ZSCORE_USE_MEDIAN", False)  # Использовать медиану вместо среднего
+
+# ==========================================
+# 🎯 MULTI-STRATEGY MODE (Phase 3)
+# ==========================================
+# Режим работы стратегий
+ACTIVE_STRATEGY = os.getenv("ACTIVE_STRATEGY", "spike")  # 'spike', 'range', 'mean_reversion', 'micro_trend'
+
+# Range Trading Strategy
+RANGE_TRADING_ENABLED = env_flag("RANGE_TRADING_ENABLED", True)  # Включить Range Trading
+RANGE_LOOKBACK = int(os.getenv("RANGE_LOOKBACK", "50"))  # Количество свечей для определения диапазона
+RANGE_MIN_WIDTH_PCT = float(os.getenv("RANGE_MIN_WIDTH_PCT", "0.5"))  # Минимальная ширина диапазона в %
+RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.1"))  # Расстояние от границы для входа в %
+RANGE_MIN_RR = float(os.getenv("RANGE_MIN_RR", "1.5"))  # Минимальный R:R для Range Trading
+
+# Mean Reversion Strategy
+MEAN_REVERSION_ENABLED = env_flag("MEAN_REVERSION_ENABLED", True)  # Включить Mean Reversion
+MEAN_REVERSION_LOOKBACK = int(os.getenv("MEAN_REVERSION_LOOKBACK", "20"))  # Количество свечей для расчета среднего
+MEAN_REVERSION_DEVIATION = float(os.getenv("MEAN_REVERSION_DEVIATION", "2.0"))  # Стандартных отклонений для входа
+MEAN_REVERSION_MIN_RR = float(os.getenv("MEAN_REVERSION_MIN_RR", "1.2"))  # Минимальный R:R для Mean Reversion
+MEAN_REVERSION_MAX_RSI = float(os.getenv("MEAN_REVERSION_MAX_RSI", "75"))  # Максимальный RSI для входа (перекупленность)
+MEAN_REVERSION_MIN_RSI = float(os.getenv("MEAN_REVERSION_MIN_RSI", "25"))  # Минимальный RSI для входа (перепроданность)
+MEAN_REVERSION_ATR_MULTIPLIER = float(os.getenv("MEAN_REVERSION_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для SL
+
+# Micro-Trend Strategy
+MICRO_TREND_ENABLED = env_flag("MICRO_TREND_ENABLED", True)  # Включить Micro-Trend
+MICRO_TREND_TIMEFRAME = os.getenv("MICRO_TREND_TIMEFRAME", "1m")  # Таймфрейм для микро-трендов
+MICRO_TREND_EMA_FAST = int(os.getenv("MICRO_TREND_EMA_FAST", "9"))  # Период быстрой EMA
+MICRO_TREND_EMA_SLOW = int(os.getenv("MICRO_TREND_EMA_SLOW", "21"))  # Период медленной EMA
+MICRO_TREND_MIN_VOLUME_RATIO = float(os.getenv("MICRO_TREND_MIN_VOLUME_RATIO", "1.2"))  # Объем выше среднего (коэффициент)
+MICRO_TREND_ATR_MULTIPLIER = float(os.getenv("MICRO_TREND_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для TP/SL
