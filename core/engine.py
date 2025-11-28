@@ -118,6 +118,12 @@ class TradingEngine:
         from strategies.mean_reversion import MeanReversionStrategy
         from strategies.micro_trend import MicroTrendStrategy
         self.strategy_router = StrategyRouter()
+        # Range Trading - первая стратегия (по умолчанию)
+        range_strategy = RangeTradingStrategy(self.exchange, self.signal_processor)
+        self.strategy_router.register_strategy(range_strategy)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: 📊 Range Trading{Style.RESET_ALL}")
+        
         spike_strategy = SpikeStrategy(
             self.volume_spike_detector,
             self.signal_processor,
@@ -126,11 +132,6 @@ class TradingEngine:
         self.strategy_router.register_strategy(spike_strategy)
         if config.CONSOLE_LOG:
             print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: ⚡ Spike{Style.RESET_ALL}")
-        
-        range_strategy = RangeTradingStrategy(self.exchange, self.signal_processor)
-        self.strategy_router.register_strategy(range_strategy)
-        if config.CONSOLE_LOG:
-            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: 📊 Range Trading{Style.RESET_ALL}")
         
         mean_reversion_strategy = MeanReversionStrategy(self.exchange, self.signal_processor)
         self.strategy_router.register_strategy(mean_reversion_strategy)

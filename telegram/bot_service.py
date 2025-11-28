@@ -126,7 +126,7 @@ class TelegramController:
             mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
             
             # Активная стратегия
-            active_strategy = "spike"
+            active_strategy = "range"
             if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
                 active_strategy = self.bot.strategy_router.get_active_strategy_name()
             strategy_names = {

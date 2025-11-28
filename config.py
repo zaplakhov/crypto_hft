@@ -231,7 +231,7 @@ ZSCORE_USE_MEDIAN = env_flag("ZSCORE_USE_MEDIAN", False)  # Использова
 # 🎯 MULTI-STRATEGY MODE (Phase 3)
 # ==========================================
 # Режим работы стратегий
-ACTIVE_STRATEGY = os.getenv("ACTIVE_STRATEGY", "spike")  # 'spike', 'range', 'mean_reversion', 'micro_trend'
+ACTIVE_STRATEGY = os.getenv("ACTIVE_STRATEGY", "range")  # 'spike', 'range', 'mean_reversion', 'micro_trend'
 
 # Range Trading Strategy
 RANGE_TRADING_ENABLED = env_flag("RANGE_TRADING_ENABLED", True)  # Включить Range Trading

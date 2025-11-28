@@ -30,7 +30,7 @@ class StrategyRouter:
         Returns:
             BaseStrategy или None
         """
-        active_name = getattr(config, 'ACTIVE_STRATEGY', 'spike')
+        active_name = getattr(config, 'ACTIVE_STRATEGY', 'range')
         
         # Если стратегия не изменилась, возвращаем кешированную
         if self._active_strategy_name == active_name and active_name in self.strategies:
@@ -45,7 +45,10 @@ class StrategyRouter:
                 self._active_strategy_name = active_name
                 return strategy
         
-        # Fallback на spike стратегию
+        # Fallback: сначала range, потом spike
+        if 'range' in self.strategies and self.strategies['range'].is_enabled():
+            self._active_strategy_name = 'range'
+            return self.strategies['range']
         if 'spike' in self.strategies:
             self._active_strategy_name = 'spike'
             return self.strategies['spike']
@@ -62,7 +65,7 @@ class StrategyRouter:
         strategy = self.get_active_strategy()
         if strategy:
             return strategy.get_name()
-        return getattr(config, 'ACTIVE_STRATEGY', 'spike')
+        return getattr(config, 'ACTIVE_STRATEGY', 'range')
     
     def set_active_strategy(self, name: str, executor=None, storage=None) -> tuple[bool, Optional[str]]:
         """
