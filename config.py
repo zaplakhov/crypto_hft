@@ -240,6 +240,17 @@ RANGE_MIN_WIDTH_PCT = float(os.getenv("RANGE_MIN_WIDTH_PCT", "0.5"))  # Мини
 RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.1"))  # Расстояние от границы для входа в %
 RANGE_MIN_RR = float(os.getenv("RANGE_MIN_RR", "1.5"))  # Минимальный R:R для Range Trading
 
+# Range Trading Improvements
+RANGE_USE_PARTIAL_TP = env_flag("RANGE_USE_PARTIAL_TP", True)  # Включить частичную фиксацию (TP1/TP2)
+RANGE_TP1_PCT = float(os.getenv("RANGE_TP1_PCT", "0.5"))  # TP1 на 50% ширины канала (Mid-Range)
+RANGE_TP1_SIZE = float(os.getenv("RANGE_TP1_SIZE", "0.5"))  # Закрыть 50% объема на TP1
+RANGE_TP2_DIST = float(os.getenv("RANGE_TP2_DIST", "0.95"))  # TP2 на 95% ширины (отступ от границы)
+
+RANGE_USE_SFP = env_flag("RANGE_USE_SFP", True)  # Ждать ложного пробоя перед входом (Swing Failure Pattern)
+RANGE_SFP_LOOKBACK = int(os.getenv("RANGE_SFP_LOOKBACK", "3"))  # Сколько свечей ждать возврата цены
+
+RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут до принудительного закрытия (Time-based exit)
+
 # Mean Reversion Strategy
 MEAN_REVERSION_ENABLED = env_flag("MEAN_REVERSION_ENABLED", True)  # Включить Mean Reversion
 MEAN_REVERSION_LOOKBACK = int(os.getenv("MEAN_REVERSION_LOOKBACK", "20"))  # Количество свечей для расчета среднего

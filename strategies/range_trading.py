@@ -30,6 +30,61 @@ class RangeTradingStrategy(BaseStrategy):
         """Получить имя стратегии."""
         return 'range'
     
+    def _check_swing_failure(self, df: pd.DataFrame, support: float, resistance: float, 
+                            side: str, lookback: int = 3) -> bool:
+        """
+        Проверяет наличие Swing Failure Pattern (SFP).
+        
+        SFP - это паттерн, когда цена пробивает уровень (собирает стопы),
+        а затем возвращается и закрывается внутри диапазона.
+        
+        Args:
+            df: DataFrame со свечами
+            support: Уровень поддержки
+            resistance: Уровень сопротивления
+            side: 'buy' или 'sell'
+            lookback: Количество свечей для проверки
+            
+        Returns:
+            bool: True если SFP обнаружен
+        """
+        if len(df) < lookback + 1:
+            return False
+        
+        # Берем последние N+1 свечей (N для проверки пробоя, 1 для текущей)
+        recent_candles = df.tail(lookback + 1)
+        
+        if side == 'buy':
+            # Для buy: проверяем, что цена пробила support (low < support),
+            # затем вернулась и закрылась выше support
+            for i in range(len(recent_candles) - 1):
+                candle = recent_candles.iloc[i]
+                # Проверяем пробой поддержки (low пробил support вниз)
+                if candle['low'] < support:
+                    # Проверяем, что последующие свечи закрылись выше support
+                    for j in range(i + 1, len(recent_candles)):
+                        if recent_candles.iloc[j]['close'] > support:
+                            # Текущая свеча должна закрыться выше support
+                            current_close = recent_candles.iloc[-1]['close']
+                            if current_close > support:
+                                return True
+        else:  # sell
+            # Для sell: проверяем, что цена пробила resistance (low > resistance),
+            # затем вернулась и закрылась ниже resistance
+            for i in range(len(recent_candles) - 1):
+                candle = recent_candles.iloc[i]
+                # Проверяем пробой сопротивления (low пробил resistance вверх)
+                if candle['low'] > resistance:
+                    # Проверяем, что последующие свечи закрылись ниже resistance
+                    for j in range(i + 1, len(recent_candles)):
+                        if recent_candles.iloc[j]['close'] < resistance:
+                            # Текущая свеча должна закрыться ниже resistance
+                            current_close = recent_candles.iloc[-1]['close']
+                            if current_close < resistance:
+                                return True
+        
+        return False
+    
     async def analyze(self, symbol: str, exchange, orderbook_manager=None,
                      sliding_window=None, market_regime: Optional[Dict] = None,
                      current_price: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -84,7 +139,7 @@ class RangeTradingStrategy(BaseStrategy):
             # Не достаточно близко к границам
             return None
         
-        # Получаем свечи для расчета индикаторов
+        # Получаем свечи для расчета индикаторов и проверки SFP
         try:
             candles = await exchange.fetch_ohlcv(
                 symbol,
@@ -96,6 +151,19 @@ class RangeTradingStrategy(BaseStrategy):
             
             df = pd.DataFrame(candles, columns=['time', 'open', 'high', 'low', 'close', 'volume'])
             
+            # Проверка SFP (Swing Failure Pattern) если включено
+            use_sfp = getattr(config, 'RANGE_USE_SFP', True)
+            if use_sfp:
+                sfp_lookback = getattr(config, 'RANGE_SFP_LOOKBACK', 3)
+                has_sfp = self._check_swing_failure(df, support, resistance, side, sfp_lookback)
+                if not has_sfp:
+                    # SFP не обнаружен, пропускаем вход
+                    if config.CONSOLE_LOG:
+                        from colorama import Fore, Style
+                        from core.logger import print
+                        print(f"{Fore.LIGHTBLACK_EX}   ℹ️ Range {symbol}: SFP не обнаружен, пропускаю вход{Style.RESET_ALL}")
+                    return None
+            
             # Рассчитываем индикаторы
             rsi = ManualTA.calculate_rsi(df['close']).iloc[-1]
             atr = ManualTA.calculate_atr(df).iloc[-1]
@@ -106,27 +174,18 @@ class RangeTradingStrategy(BaseStrategy):
             if side == 'sell' and rsi < getattr(config, 'MEAN_REVERSION_MIN_RSI', 25):
                 return None  # Не перекуплен
             
-            # Получаем структурные уровни для расчета плана
-            structural_levels = StructuralLevelsDetector.get_all_levels(
-                df,
-                lookback=getattr(config, 'RANGE_LOOKBACK', 50),
-                swing_period=getattr(config, 'SWING_PERIOD', 3),
-                num_volume_levels=getattr(config, 'VOLUME_LEVELS_COUNT', 5)
+            # Используем новый метод расчета плана из RiskManager
+            plan = RiskManager.calculate_range_plan(
+                price=entry_price,
+                support=support,
+                resistance=resistance,
+                atr=atr,
+                side=side
             )
             
-            # Рассчитываем торговый план
-            # Для buy: TP на сопротивлении, SL ниже поддержки
-            # Для sell: TP на поддержке, SL выше сопротивления
-            if side == 'buy':
-                take_profit = resistance
-                stop_loss = support - (atr * 0.5)  # Небольшой отступ от поддержки
-            else:  # sell
-                take_profit = support
-                stop_loss = resistance + (atr * 0.5)  # Небольшой отступ от сопротивления
-            
-            # Проверка минимального R:R
-            risk = abs(entry_price - stop_loss)
-            reward = abs(take_profit - entry_price)
+            # Проверка минимального R:R (уже включена в calculate_range_plan, но для логирования)
+            risk = abs(entry_price - plan['stop_loss'])
+            reward = abs(plan['take_profit'] - entry_price)
             if risk <= 0:
                 return None
             
@@ -134,15 +193,6 @@ class RangeTradingStrategy(BaseStrategy):
             min_rr = getattr(config, 'RANGE_MIN_RR', 1.5)
             if rr < min_rr:
                 return None  # Недостаточный R:R
-            
-            risk_pct = (risk / entry_price) * 100
-            
-            plan = {
-                'stop_loss': stop_loss,
-                'take_profit': take_profit,
-                'risk_pct': risk_pct,
-                'plan_mode': 'range'
-            }
             
             # Применяем фильтры через SignalProcessor (если доступен)
             # Для range trading используем более мягкие фильтры
@@ -159,18 +209,26 @@ class RangeTradingStrategy(BaseStrategy):
                 if config.CHECK_ORDERBOOK and ob_ratio < obi_threshold:
                     return None
             
+            # Формируем trigger message с учетом SFP
+            trigger_msg = f'RANGE_{side.upper()}'
+            if use_sfp and has_sfp:
+                trigger_msg = f'RANGE_{side.upper()}_SFP'
+            
             return {
                 'price': entry_price,
                 'plan': plan,
                 'strategy': 'range',
-                'trigger': f'RANGE_{side.upper()}',
+                'trigger': trigger_msg,
+                'trigger_msg': trigger_msg,
                 'support': support,
                 'resistance': resistance,
+                'mid_range': plan.get('mid_range', (support + resistance) / 2),
                 'rsi': rsi,
                 'atr': atr,
                 'rr': rr,
                 'distance_to_support_pct': distance_to_support,
-                'distance_to_resistance_pct': distance_to_resistance
+                'distance_to_resistance_pct': distance_to_resistance,
+                'sfp_detected': has_sfp if use_sfp else None
             }
         except Exception as e:
             if config.CONSOLE_LOG:

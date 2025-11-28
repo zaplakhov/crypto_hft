@@ -367,4 +367,106 @@ class RiskManager:
             'risk_pct': risk_pct,
             'plan_mode': 'mean_reversion'
         }
+    
+    @staticmethod
+    def calculate_range_plan(price: float, support: float, resistance: float, 
+                             atr: float, side: str) -> Dict:
+        """
+        Рассчитывает план для Range Trading с поддержкой TP1/TP2 и безубытка.
+        
+        Args:
+            price: Текущая цена входа
+            support: Уровень поддержки
+            resistance: Уровень сопротивления
+            atr: Average True Range
+            side: 'buy' или 'sell'
+            
+        Returns:
+            dict: План с tp1, tp2, tp1_size, tp2_size, sl_after_tp1, stop_loss, take_profit
+        """
+        range_width = resistance - support
+        mid_range = (support + resistance) / 2
+        
+        # Базовые SL и TP (для обратной совместимости)
+        if side == 'buy':
+            stop_loss = support - (atr * 0.5)  # Небольшой отступ от поддержки
+            take_profit = resistance  # Полный TP на сопротивлении
+        else:  # sell
+            stop_loss = resistance + (atr * 0.5)  # Небольшой отступ от сопротивления
+            take_profit = support  # Полный TP на поддержке
+        
+        # Проверка минимального R:R на основе базового плана
+        risk = abs(price - stop_loss)
+        reward = abs(take_profit - price)
+        if risk <= 0:
+            risk = price * 0.02  # Fallback: 2% риск
+        
+        min_rr = getattr(config, 'RANGE_MIN_RR', 1.5)
+        if reward / risk < min_rr:
+            # Корректируем TP для достижения минимального R:R
+            if side == 'buy':
+                take_profit = price + (risk * min_rr)
+            else:
+                take_profit = price - (risk * min_rr)
+            reward = abs(take_profit - price)
+        
+        risk_pct = (risk / price) * 100 if price > 0 else 0.0
+        
+        plan = {
+            'stop_loss': stop_loss,
+            'take_profit': take_profit,
+            'risk_pct': risk_pct,
+            'plan_mode': 'range',
+            'mid_range': mid_range,
+            'range_width': range_width
+        }
+        
+        # Если включена частичная фиксация, добавляем TP1/TP2
+        if getattr(config, 'RANGE_USE_PARTIAL_TP', True):
+            tp1_pct = getattr(config, 'RANGE_TP1_PCT', 0.5)
+            tp1_size = getattr(config, 'RANGE_TP1_SIZE', 0.5)
+            tp2_dist = getattr(config, 'RANGE_TP2_DIST', 0.95)
+            
+            # TP1 на середине диапазона (Mid-Range)
+            tp1 = mid_range
+            
+            # TP2 с отступом от границы (95% ширины диапазона)
+            if side == 'buy':
+                # Для buy: TP2 не доходя до сопротивления
+                tp2 = support + (range_width * tp2_dist)
+            else:  # sell
+                # Для sell: TP2 не доходя до поддержки
+                tp2 = resistance - (range_width * tp2_dist)
+            
+            # SL после TP1 = безубыток (entry_price с учетом комиссии)
+            # Комиссия обычно 0.1%, добавляем небольшой буфер
+            fee_buffer = 0.001  # 0.1% буфер для комиссии
+            if side == 'buy':
+                sl_after_tp1 = price * (1 + fee_buffer)
+            else:
+                sl_after_tp1 = price * (1 - fee_buffer)
+            
+            # Размеры позиций для TP1 и TP2
+            tp2_size = 1.0 - tp1_size  # Остаток после TP1
+            
+            plan.update({
+                'tp1': tp1,
+                'tp2': tp2,
+                'tp1_size': tp1_size,
+                'tp2_size': tp2_size,
+                'sl_after_tp1': sl_after_tp1
+            })
+            
+            # Проверка R:R на основе TP1 (более консервативный подход)
+            risk_tp1 = abs(price - stop_loss)
+            reward_tp1 = abs(tp1 - price)
+            if risk_tp1 > 0 and reward_tp1 / risk_tp1 < min_rr:
+                # Если TP1 не дает достаточный R:R, корректируем его
+                if side == 'buy':
+                    tp1 = price + (risk_tp1 * min_rr)
+                else:
+                    tp1 = price - (risk_tp1 * min_rr)
+                plan['tp1'] = tp1
+        
+        return plan
 

@@ -460,19 +460,35 @@ class ExecutionEngine:
                 pnl_realized = self._realize_partial(pos, current_price, tp1_size)
                 pos['tp1_taken'] = True
                 
-                # Поднимаем SL после TP1
+                # Поднимаем SL после TP1 (безубыток)
                 sl_after_tp1 = pos.get('sl_after_tp1')
-                if sl_after_tp1:
-                    pos['sl'] = sl_after_tp1
+                plan_mode = pos.get('plan_mode', 'atr')
+                strategy = pos.get('strategy', '')
+                
+                # Для Range Trading: если sl_after_tp1 не установлен, используем entry_price
+                if plan_mode == 'range' or strategy == 'range':
+                    if sl_after_tp1:
+                        pos['sl'] = sl_after_tp1
+                    else:
+                        # Fallback: устанавливаем безубыток на entry_price
+                        pos['sl'] = entry_price
+                    
                     # Пересчитываем risk_amount для оставшейся позиции
                     remaining_stake = pos.get('stake', 0)
-                    entry_price = pos.get('entry', current_price)
                     if entry_price > 0:
-                        risk_fraction = max(0.0, (entry_price - pos['sl']) / entry_price)
+                        risk_fraction = max(0.0, abs(entry_price - pos['sl']) / entry_price)
                         pos['risk_amount'] = remaining_stake * risk_fraction
+                else:
+                    # Для других стратегий используем существующую логику
+                    if sl_after_tp1:
+                        pos['sl'] = sl_after_tp1
+                        remaining_stake = pos.get('stake', 0)
+                        if entry_price > 0:
+                            risk_fraction = max(0.0, abs(entry_price - pos['sl']) / entry_price)
+                            pos['risk_amount'] = remaining_stake * risk_fraction
                 
                 if config.CONSOLE_LOG:
-                    print(f"{Fore.CYAN}ℹ️ TP1 взят {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}{Style.RESET_ALL}")
+                    print(f"{Fore.CYAN}ℹ️ TP1 взят {symbol}: +${pnl_realized:.2f}, остаток ${pos.get('stake',0):.2f}, SL → {pos['sl']:.6f}{Style.RESET_ALL}")
             
             # Проверка TP2
             if tp2 and not tp2_taken and current_price >= tp2:
@@ -505,8 +521,26 @@ class ExecutionEngine:
             elif current_price <= current_sl:
                 await self._finalize_position(symbol, current_sl, "❌ LOSS (SL)", "sl")
             else:
-                # тайм-аут
-                if config.TIMEOUT_MINUTES > 0:
+                # Time-based exit
+                plan_mode = pos.get('plan_mode', 'atr')
+                strategy = pos.get('strategy', '')
+                
+                # Для Range Trading: используем специфичный таймаут
+                if (plan_mode == 'range' or strategy == 'range') and getattr(config, 'RANGE_MAX_HOLD_TIME', 0) > 0:
+                    range_timeout = getattr(config, 'RANGE_MAX_HOLD_TIME', 30) * 60  # Конвертируем в секунды
+                    elapsed_time = now - pos['start_time']
+                    
+                    if elapsed_time >= range_timeout:
+                        # Проверяем, что PnL близок к нулю (не более 0.5% в любую сторону)
+                        if abs(pnl_pct_live) < 0.5:
+                            await self._finalize_position(symbol, current_price, "⚠️ STALE RANGE TRADE", "range_timeout")
+                        # Если есть прибыль/убыток, используем общий таймаут
+                        elif config.TIMEOUT_MINUTES > 0:
+                            ttl = config.TIMEOUT_MINUTES * 60
+                            if elapsed_time >= ttl:
+                                await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
+                # Общий тайм-аут для других стратегий
+                elif config.TIMEOUT_MINUTES > 0:
                     ttl = config.TIMEOUT_MINUTES * 60
                     if (now - pos['start_time']) >= ttl:
                         await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
