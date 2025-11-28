@@ -64,27 +64,47 @@ class StrategyRouter:
             return strategy.get_name()
         return getattr(config, 'ACTIVE_STRATEGY', 'spike')
     
-    def set_active_strategy(self, name: str) -> bool:
+    def set_active_strategy(self, name: str, executor=None, storage=None) -> tuple[bool, Optional[str]]:
         """
         Установить активную стратегию (для Telegram команд).
         
         Args:
             name: Имя стратегии
+            executor: ExecutionEngine для проверки открытых сделок
+            storage: Storage для обнуления статистики
             
         Returns:
-            bool: True если стратегия установлена успешно
+            tuple: (success: bool, error_message: Optional[str])
         """
         if name not in self.strategies:
-            return False
+            return False, f"Стратегия '{name}' не найдена"
         
         strategy = self.strategies[name]
         if not strategy.is_enabled():
-            return False
+            return False, f"Стратегия '{name}' отключена"
+        
+        # Проверяем открытые сделки
+        if executor and hasattr(executor, 'paper_positions'):
+            open_positions = executor.paper_positions
+            if open_positions:
+                return False, "Закройте все сделки, остановите бота и переключите стратегию"
+        
+        # Обнуляем статистику и баланс для новой стратегии
+        if storage and config.PAPER_TRADING:
+            # Обнуляем статистику текущей стратегии (если есть)
+            current_strategy = self.get_active_strategy_name()
+            if current_strategy and current_strategy != name:
+                storage.reset_stats_by_strategy(current_strategy)
+            
+            # Обнуляем баланс
+            if executor:
+                executor.paper_balance = config.PAPER_START_BALANCE
+                executor.locked_margin = 0.0
         
         # Устанавливаем через конфиг (динамически)
         config.ACTIVE_STRATEGY = name
         self._active_strategy_name = name
-        return True
+        return True, None
     
     def get_available_strategies(self) -> Dict[str, bool]:
         """

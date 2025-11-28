@@ -315,12 +315,13 @@ class TradingEngine:
                                 reason="ok",
                                 zscore=None,
                                 rejection_reasons=None,
-                                filter_results=None
+                                filter_results=None,
+                                strategy=strategy_name
                             )
                             
                             # Отправляем в очередь исполнения
                             await self.executor.execution_queue.put_signal(
-                                symbol, context['plan'], context['price']
+                                symbol, context['plan'], context['price'], strategy=strategy_name
                             )
                             
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
@@ -455,7 +456,8 @@ class TradingEngine:
                             obi_improvement=obi_improvement,
                             zscore=zscore,
                             rejection_reasons={'reasons': rejection_reasons} if rejection_reasons else None,
-                            filter_results=filter_results if filter_results else None
+                            filter_results=filter_results if filter_results else None,
+                            strategy='spike'
                         )
                         
                         # Добавить zscore в plan для использования в execute_trade
@@ -463,7 +465,7 @@ class TradingEngine:
                         
                         # Отправить сигнал в очередь исполнения
                         await self.executor.execution_queue.put_signal(
-                            symbol, context['plan'], context['price']
+                            symbol, context['plan'], context['price'], strategy='spike'
                         )
                         
                         self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
@@ -633,11 +635,12 @@ class TradingEngine:
                             reason="ok",
                             zscore=None,
                             rejection_reasons=None,
-                            filter_results=None
+                            filter_results=None,
+                            strategy=strategy_name
                         )
                         
                         # Исполняем сделку
-                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'])
+                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'], strategy=strategy_name)
                         if success:
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
                             self.last_alert_time[symbol] = current_ts
@@ -686,7 +689,7 @@ class TradingEngine:
                             reason="ok"
                         )
                         
-                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'])
+                        success = await self.executor.execute_trade(symbol, context['plan'], context['price'], strategy=strategy_name)
                         if success:
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
                             self.last_alert_time[symbol] = current_ts

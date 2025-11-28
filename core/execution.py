@@ -17,12 +17,13 @@ class ExecutionQueue:
         self.executor = executor
         self.running = False
         
-    async def put_signal(self, symbol, plan, current_price):
+    async def put_signal(self, symbol, plan, current_price, strategy=None):
         """Поместить сигнал в очередь для исполнения."""
         await self.queue.put({
             'symbol': symbol,
             'plan': plan,
-            'current_price': current_price
+            'current_price': current_price,
+            'strategy': strategy
         })
         
     async def worker(self):
@@ -34,9 +35,10 @@ class ExecutionQueue:
                 symbol = signal['symbol']
                 plan = signal['plan']
                 current_price = signal['current_price']
+                strategy = signal.get('strategy')
                 
                 # Исполнение через executor (может быть блокирующим, но в отдельном worker)
-                success = await self.executor.execute_trade(symbol, plan, current_price)
+                success = await self.executor.execute_trade(symbol, plan, current_price, strategy=strategy)
                 if not success and config.CONSOLE_LOG:
                     print(f"{Fore.YELLOW}⚠️ Не удалось исполнить сигнал для {symbol}{Style.RESET_ALL}")
                     
@@ -99,7 +101,7 @@ class ExecutionEngine:
         pos['risk_amount'] = pos['stake'] * risk_fraction
         return pnl_amount
 
-    async def execute_trade(self, symbol, plan, current_price):
+    async def execute_trade(self, symbol, plan, current_price, strategy=None):
         """Исполнить сделку (paper или real)."""
         # бумага
         if config.PAPER_TRADING:
@@ -221,7 +223,8 @@ class ExecutionEngine:
                 'fill_entry': fill_entry,
                 'qty': qty,
                 'entry_quality': entry_quality,
-                'plan_mode': plan.get('plan_mode', 'atr')
+                'plan_mode': plan.get('plan_mode', 'atr'),
+                'strategy': strategy  # Сохраняем стратегию в позиции
             }
             
             if config.CONSOLE_LOG:
@@ -239,7 +242,8 @@ class ExecutionEngine:
                 entry_quality=entry_quality,
                 plan_mode=plan.get('plan_mode', 'atr'),
                 mode="paper",
-                reason="signal_accepted"
+                reason="signal_accepted",
+                strategy=strategy
             )
             
             pair_label = symbol.split(':')[0]
@@ -403,7 +407,8 @@ class ExecutionEngine:
             reason=reason_tag,
             tp1_taken=tp1_taken,
             tp2_taken=tp2_taken,
-            exit_reason_detail=exit_reason_detail
+            exit_reason_detail=exit_reason_detail,
+            strategy=pos.get('strategy')  # Получаем стратегию из позиции
         )
 
         del self.paper_positions[symbol]

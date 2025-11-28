@@ -319,6 +319,7 @@ class TelegramController:
                         msg += f"{status} {display_name}{active_mark}\n"
                     
                     msg += "\n💡 Используйте: <code>/strategy NAME</code> для переключения"
+                    msg += "\n\n📝 Доступные названия: <code>spike</code>, <code>range</code>, <code>mean_reversion</code>, <code>micro_trend</code>"
                     await self.send(msg)
                 else:
                     await self.send("⚠️ Strategy Router не инициализирован")
@@ -327,7 +328,18 @@ class TelegramController:
                 # Переключить стратегию
                 strategy_name = parts[1].lower()
                 if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
-                    success = self.bot.strategy_router.set_active_strategy(strategy_name)
+                    # Проверяем открытые сделки
+                    open_positions = self.bot.executor.paper_positions
+                    if open_positions:
+                        await self.send("⚠️ <b>Закройте все сделки, остановите бота и переключите стратегию</b>")
+                        return
+                    
+                    # Переключаем стратегию с проверкой и обнулением статистики
+                    success, error_msg = self.bot.strategy_router.set_active_strategy(
+                        strategy_name, 
+                        executor=self.bot.executor,
+                        storage=self.bot.storage
+                    )
                     if success:
                         strategy_names = {
                             'spike': '⚡ Spike',
@@ -336,9 +348,9 @@ class TelegramController:
                             'micro_trend': '📈 Micro-Trend'
                         }
                         display_name = strategy_names.get(strategy_name, strategy_name)
-                        await self.send(f"✅ Стратегия переключена на: <b>{display_name}</b>")
+                        await self.send(f"✅ Стратегия переключена на: <b>{display_name}</b>\n📊 Статистика и баланс обнулены")
                     else:
-                        await self.send(f"❌ Не удалось переключить стратегию. Проверьте имя или что стратегия включена.")
+                        await self.send(f"❌ {error_msg or 'Не удалось переключить стратегию. Проверьте имя или что стратегия включена.'}")
                 else:
                     await self.send("⚠️ Strategy Router не инициализирован")
                 return
@@ -352,15 +364,21 @@ class TelegramController:
                 "📂 <code>/positions</code> - Открытые позиции\n"
                 "📈 <code>/stats</code> - Статистика сигналов и сделок\n"
                 "🎯 <code>/strategy</code> - Список стратегий\n"
-                "🎯 <code>/strategy NAME</code> - Переключить стратегию\n"
+                "🎯 <code>/strategy NAME</code> - Переключить стратегию (spike, range, mean_reversion, micro_trend)\n"
                 "🚪 <code>/close SYMBOL</code> - Закрыть позицию\n"
+                "🗑️ <code>/clear</code> - Очистить статистику и баланс\n"
                 "ℹ️ <code>/help</code> - Эта справка"
             )
             await self.send(help_msg)
             return
         if low == "/stats":
             try:
-                stats = self.bot.storage.get_stats()
+                # Получаем статистику по текущей стратегии
+                current_strategy = None
+                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                    current_strategy = self.bot.strategy_router.get_active_strategy_name()
+                
+                stats = self.bot.storage.get_stats(strategy=current_strategy if config.PAPER_TRADING else None)
                 sigs = stats.get("signals", {})
                 trades = stats.get("trades", {})
                 avg = stats.get("avg_pnl", 0.0)
@@ -480,11 +498,24 @@ class TelegramController:
                                 + "\n".join(zscore_lines) + "\n"
                             )
                 
+                # Информация о стратегии (если paper trading)
+                strategy_section = ""
+                if config.PAPER_TRADING and current_strategy:
+                    strategy_names = {
+                        'spike': '⚡ Spike',
+                        'range': '📊 Range Trading',
+                        'mean_reversion': '🔄 Mean Reversion',
+                        'micro_trend': '📈 Micro-Trend'
+                    }
+                    strategy_display = strategy_names.get(current_strategy, current_strategy)
+                    strategy_section = f"🎯 <b>Стратегия:</b> {strategy_display}\n"
+                
                 # Формируем сообщение
                 msg = (
                     f"<b>📈 Статистика</b>\n"
                     f"━━━━━━━━━━━━━━━━━━\n"
                     f"{mode_emoji} <b>Режим:</b> {mode}\n"
+                    f"{strategy_section}"
                     f"{hb_status} <b>Heartbeat:</b> {hb_str}\n"
                     f"\n"
                     f"<b>📡 Сигналы</b>\n"
@@ -514,6 +545,37 @@ class TelegramController:
                 except Exception:
                     pass
                 await self.send("❌ Не удалось получить статистику: хранилище недоступно")
+            return
+        if low == "/clear":
+            # Проверяем открытые сделки
+            open_positions = self.bot.executor.paper_positions
+            if open_positions:
+                await self.send("⚠️ <b>Закройте все сделки перед очисткой статистики</b>")
+                return
+            
+            # Очищаем статистику и баланс
+            try:
+                # Получаем текущую стратегию
+                current_strategy = None
+                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                    current_strategy = self.bot.strategy_router.get_active_strategy_name()
+                
+                # Очищаем статистику текущей стратегии
+                if current_strategy:
+                    self.bot.storage.reset_stats_by_strategy(current_strategy)
+                else:
+                    self.bot.storage.reset_stats()
+                
+                # Обнуляем баланс
+                if config.PAPER_TRADING:
+                    self.bot.executor.paper_balance = config.PAPER_START_BALANCE
+                    self.bot.executor.locked_margin = 0.0
+                
+                await self.send("✅ <b>Статистика и баланс очищены</b>")
+            except Exception as e:
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.YELLOW}⚠️ TG clear error: {e}{Style.RESET_ALL}")
+                await self.send(f"❌ Ошибка при очистке: {str(e)}")
             return
         await self.send("Неизвестная команда. /help", keyboard=True)
 

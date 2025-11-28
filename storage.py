@@ -54,6 +54,10 @@ class Storage:
             self.conn.execute("ALTER TABLE signals ADD COLUMN filter_results TEXT")
         except:
             pass
+        try:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN strategy TEXT")
+        except:
+            pass
         self.conn.execute("""
         CREATE TABLE IF NOT EXISTS trades (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,6 +117,10 @@ class Storage:
             self.conn.execute("ALTER TABLE trades ADD COLUMN exit_reason_detail TEXT")
         except:
             pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN strategy TEXT")
+        except:
+            pass
         self.conn.execute("""
         CREATE TABLE IF NOT EXISTS logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,7 +146,8 @@ class Storage:
                    obi_improvement: Optional[bool] = None,
                    zscore: Optional[float] = None,
                    rejection_reasons: Optional[Dict[str, Any]] = None,
-                   filter_results: Optional[Dict[str, Any]] = None):
+                   filter_results: Optional[Dict[str, Any]] = None,
+                   strategy: Optional[str] = None):
         # Добавляем новые поля в reason если они есть (для обратной совместимости)
         enhanced_reason = reason
         if market_regime:
@@ -159,10 +168,10 @@ class Storage:
         
         self.conn.execute(
             """INSERT INTO signals(ts, symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
-               decision, reason, zscore, rejection_reasons, filter_results)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               decision, reason, zscore, rejection_reasons, filter_results, strategy)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (utc_now_iso(), symbol, trigger, price, rsi, ob_ratio, spread, vol_delta, price_jump, 
-             decision, enhanced_reason, zscore, rejection_reasons_json, filter_results_json)
+             decision, enhanced_reason, zscore, rejection_reasons_json, filter_results_json, strategy)
         )
         self.conn.commit()
 
@@ -170,13 +179,13 @@ class Storage:
                        tp: Optional[float] = None, tp1: Optional[float] = None,
                        tp2: Optional[float] = None, sl_after_tp1: Optional[float] = None,
                        entry_quality: Optional[float] = None, plan_mode: Optional[str] = None,
-                       mode: str = "paper", reason: str = ""):
+                       mode: str = "paper", reason: str = "", strategy: Optional[str] = None):
         self.conn.execute(
             """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2, 
-               sl_after_tp1, entry_quality, plan_mode, mode, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (utc_now_iso(), symbol, side, entry, sl, tp, tp1, tp2, 
-             sl_after_tp1, entry_quality, plan_mode, mode, reason)
+             sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy)
         )
         self.conn.commit()
 
@@ -184,15 +193,18 @@ class Storage:
                         pnl_pct: float, result: str, duration_sec: int,
                         tp1_taken: Optional[bool] = None, tp2_taken: Optional[bool] = None,
                         exit_reason_detail: Optional[str] = None,
-                        mode: str = "paper", reason: str = ""):
+                        mode: str = "paper", reason: str = "", strategy: Optional[str] = None):
+        # Обновляем существующую запись (находим по symbol и ts_close IS NULL)
         self.conn.execute(
-            """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result, 
-               duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (utc_now_iso(), symbol, entry, exit_price, pnl_pct, result, duration_sec,
+            """UPDATE trades SET ts_close = ?, exit = ?, pnl_pct = ?, result = ?, 
+               duration_sec = ?, tp1_taken = ?, tp2_taken = ?, exit_reason_detail = ?, 
+               mode = ?, reason = ?, strategy = COALESCE(?, strategy)
+               WHERE symbol = ? AND ts_close IS NULL
+               ORDER BY ts_open DESC LIMIT 1""",
+            (utc_now_iso(), exit_price, pnl_pct, result, duration_sec,
              int(tp1_taken) if tp1_taken is not None else None,
              int(tp2_taken) if tp2_taken is not None else None,
-             exit_reason_detail, mode, reason)
+             exit_reason_detail, mode, reason, strategy, symbol)
         )
         self.conn.commit()
 
@@ -209,6 +221,107 @@ class Storage:
         self.conn.execute("DELETE FROM trades")
         self.conn.execute("DELETE FROM signals")
         self.conn.commit()
+    
+    def reset_stats_by_strategy(self, strategy: str):
+        """
+        Очистить историю сигналов и сделок для конкретной стратегии.
+        
+        Args:
+            strategy: Имя стратегии ('spike', 'range', 'mean_reversion', 'micro_trend')
+        """
+        # Удаляем только закрытые сделки (открытые не трогаем)
+        self.conn.execute(
+            "DELETE FROM trades WHERE strategy = ? AND ts_close IS NOT NULL",
+            (strategy,)
+        )
+        self.conn.execute(
+            "DELETE FROM signals WHERE strategy = ?",
+            (strategy,)
+        )
+        self.conn.commit()
+    
+    def get_stats_by_strategy(self, strategy: Optional[str] = None):
+        """
+        Получить статистику по стратегии или общую.
+        
+        Args:
+            strategy: Имя стратегии или None для общей статистики
+            
+        Returns:
+            dict: Статистика
+        """
+        cur = self.conn.cursor()
+        stats = {}
+        
+        if strategy:
+            # Статистика по конкретной стратегии
+            cur.execute(
+                "SELECT decision, COUNT(*) FROM signals WHERE strategy = ? GROUP BY decision",
+                (strategy,)
+            )
+            stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute(
+                "SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL AND strategy = ? GROUP BY result",
+                (strategy,)
+            )
+            stats['trades'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute(
+                "SELECT AVG(pnl_pct) FROM trades WHERE pnl_pct IS NOT NULL AND strategy = ?",
+                (strategy,)
+            )
+            avg = cur.fetchone()[0]
+            stats['avg_pnl'] = avg if avg is not None else 0.0
+            cur.execute(
+                "SELECT COUNT(*) FROM trades WHERE ts_close IS NULL AND strategy = ?",
+                (strategy,)
+            )
+            open_cnt = cur.fetchone()[0]
+            stats['open_positions'] = open_cnt
+            cur.execute(
+                "SELECT COUNT(*) FROM trades WHERE result LIKE '✅%' AND strategy = ?",
+                (strategy,)
+            )
+            wins = cur.fetchone()[0]
+            cur.execute(
+                "SELECT COUNT(*) FROM trades WHERE result LIKE '❌%' AND strategy = ?",
+                (strategy,)
+            )
+            losses = cur.fetchone()[0]
+        else:
+            # Общая статистика
+            cur.execute("SELECT decision, COUNT(*) FROM signals GROUP BY decision")
+            stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute("SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL GROUP BY result")
+            stats['trades'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
+            cur.execute("SELECT AVG(pnl_pct) FROM trades WHERE pnl_pct IS NOT NULL")
+            avg = cur.fetchone()[0]
+            stats['avg_pnl'] = avg if avg is not None else 0.0
+            cur.execute("SELECT COUNT(*) FROM trades WHERE ts_close IS NULL")
+            open_cnt = cur.fetchone()[0]
+            stats['open_positions'] = open_cnt
+            cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '✅%'")
+            wins = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '❌%'")
+            losses = cur.fetchone()[0]
+        
+        total = wins + losses
+        stats['wins'] = wins
+        stats['losses'] = losses
+        stats['winrate'] = (wins / total * 100) if total else 0.0
+        return stats
+    
+    def get_all_strategies_stats(self):
+        """
+        Получить статистику по всем стратегиям отдельно.
+        
+        Returns:
+            dict: {strategy_name: stats_dict}
+        """
+        strategies = ['spike', 'range', 'mean_reversion', 'micro_trend']
+        result = {}
+        for strategy in strategies:
+            result[strategy] = self.get_stats_by_strategy(strategy)
+        return result
 
     def heartbeat(self):
         self.conn.execute(
@@ -227,26 +340,14 @@ class Storage:
         age = (datetime.utcnow() - ts).total_seconds()
         return {"ok": age < 60, "age_sec": age}
 
-    def get_stats(self):
-        cur = self.conn.cursor()
-        stats = {}
-        cur.execute("SELECT decision, COUNT(*) FROM signals GROUP BY decision")
-        stats['signals'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
-        cur.execute("SELECT result, COUNT(*) FROM trades WHERE ts_close IS NOT NULL GROUP BY result")
-        stats['trades'] = {row[0] or 'unknown': row[1] for row in cur.fetchall()}
-        cur.execute("SELECT AVG(pnl_pct) FROM trades WHERE pnl_pct IS NOT NULL")
-        avg = cur.fetchone()[0]
-        stats['avg_pnl'] = avg if avg is not None else 0.0
-        cur.execute("SELECT COUNT(*) FROM trades WHERE ts_close IS NULL")
-        open_cnt = cur.fetchone()[0]
-        stats['open_positions'] = open_cnt
-        # win/loss
-        cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '✅%'")
-        wins = cur.fetchone()[0]
-        cur.execute("SELECT COUNT(*) FROM trades WHERE result LIKE '❌%'")
-        losses = cur.fetchone()[0]
-        total = wins + losses
-        stats['wins'] = wins
-        stats['losses'] = losses
-        stats['winrate'] = (wins / total * 100) if total else 0.0
-        return stats
+    def get_stats(self, strategy: Optional[str] = None):
+        """
+        Получить статистику (общую или по стратегии).
+        
+        Args:
+            strategy: Имя стратегии или None для общей статистики
+            
+        Returns:
+            dict: Статистика
+        """
+        return self.get_stats_by_strategy(strategy)
