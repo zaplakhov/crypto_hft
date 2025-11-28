@@ -290,6 +290,11 @@ class TradingEngine:
                     print(f"{Fore.MAGENTA}⚙️ Активная стратегия: {strategy_display} | Символов в мониторинге: {len(all_volumes)}{Style.RESET_ALL}")
                 
                 for symbol, volume in all_volumes.items():
+                    # Проверка игнор-листа (применяется ко всем стратегиям)
+                    ignore_list = getattr(config, 'IGNORE_LIST', [])
+                    if symbol in ignore_list:
+                        continue
+                    
                     # Обновить детектор
                     self.volume_spike_detector.update(symbol, current_time)
                     
@@ -657,6 +662,11 @@ class TradingEngine:
         active_strategy_name = self.strategy_router.get_active_strategy_name() if self.strategy_router else 'spike'
         
         for symbol, data in tickers.items():
+            # Проверка игнор-листа (применяется ко всем стратегиям)
+            ignore_list = getattr(config, 'IGNORE_LIST', [])
+            if symbol in ignore_list:
+                continue
+            
             current_vol = data['quoteVolume']
             current_price = data['last']
             percentage = data.get('percentage', 0)

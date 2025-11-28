@@ -93,11 +93,16 @@ COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "120"))
 COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "0"))        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
 SUPPLY_FILE = "supply_data.json"
 # Игнор лист символов (можно задать через переменную окружения IGNORE_LIST через запятую)
+# Символы из этого списка будут игнорироваться для ВСЕХ стратегий
 _env_ignore_list = os.getenv("IGNORE_LIST")
 if _env_ignore_list:
     IGNORE_LIST = [s.strip() for s in _env_ignore_list.split(",") if s.strip()]
 else:
-    IGNORE_LIST = ['USDC/USDT:USDT']  # Значение по умолчанию
+    IGNORE_LIST = [
+        'USDC/USDT:USDT',  # Стабильная монета
+        'BTC/USDT:USDT',   # Дорогие монеты (можно убрать, если хотите торговать)
+        'ETH/USDT:USDT'    # Дорогие монеты (можно убрать, если хотите торговать)
+    ]  # Значение по умолчанию
 DB_FILE = os.getenv("DB_FILE", "bot_storage.sqlite")   # Хранилище сигналов/сделок/логов
 PAPER_START_BALANCE = 100.0      # стартовый бумажный депозит (имитация баланса USDT)
 POSITION_SIZE_PCT = 0.05         # 5% от equity в сделку (cap)

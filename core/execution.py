@@ -103,6 +103,13 @@ class ExecutionEngine:
 
     async def execute_trade(self, symbol, plan, current_price, strategy=None):
         """Исполнить сделку (paper или real)."""
+        # Проверка игнор-листа (дополнительная защита)
+        ignore_list = getattr(config, 'IGNORE_LIST', [])
+        if symbol in ignore_list:
+            if config.CONSOLE_LOG:
+                print(f"{Fore.YELLOW}⚠️ Символ {symbol} в игнор-листе, сделка не открывается{Style.RESET_ALL}")
+            return False
+        
         # бумага
         if config.PAPER_TRADING:
             if len(self.paper_positions) >= config.MAX_OPEN_POSITIONS:
