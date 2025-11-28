@@ -37,6 +37,7 @@ class BybitWebsocketClient:
         self.last_latency_ms = None
         self._reconnect_task = None
         self._subscription_logged = False  # Флаг для логирования подписки только один раз
+        self._active_subscriptions = set()  # Множество активных подписок для отслеживания
         
     def _normalize_symbol(self, symbol: str) -> str:
         """Преобразовать символ из формата CCXT в формат Bybit."""
@@ -97,9 +98,15 @@ class BybitWebsocketClient:
             for symbol in to_unsubscribe:
                 normalized = self._normalize_symbol(symbol)
                 if 'publicTrade' in self.callbacks:
-                    unsubscribe_args.append(f"publicTrade.{normalized}")
+                    topic = f"publicTrade.{normalized}"
+                    unsubscribe_args.append(topic)
+                    # Удаляем из активных подписок
+                    self._active_subscriptions.discard(topic)
                 if 'orderbook' in self.callbacks:
-                    unsubscribe_args.append(f"orderbook.50.{normalized}")
+                    topic = f"orderbook.50.{normalized}"
+                    unsubscribe_args.append(topic)
+                    # Удаляем из активных подписок
+                    self._active_subscriptions.discard(topic)
             
             if unsubscribe_args:
                 unsubscribe_msg = {
@@ -116,9 +123,15 @@ class BybitWebsocketClient:
             for symbol in to_subscribe:
                 normalized = self._normalize_symbol(symbol)
                 if 'publicTrade' in self.callbacks:
-                    subscribe_args.append(f"publicTrade.{normalized}")
+                    topic = f"publicTrade.{normalized}"
+                    # Проверяем, не подписаны ли уже
+                    if topic not in self._active_subscriptions:
+                        subscribe_args.append(topic)
                 if 'orderbook' in self.callbacks:
-                    subscribe_args.append(f"orderbook.50.{normalized}")
+                    topic = f"orderbook.50.{normalized}"
+                    # Проверяем, не подписаны ли уже
+                    if topic not in self._active_subscriptions:
+                        subscribe_args.append(topic)
             
             if subscribe_args:
                 subscribe_msg = {
@@ -127,7 +140,10 @@ class BybitWebsocketClient:
                 }
                 await self.ws.send(json.dumps(subscribe_msg))
                 if config.CONSOLE_LOG:
-                    print(f"{Fore.GREEN}📡 Подписка на {len(to_subscribe)} новых символов{Style.RESET_ALL}")
+                    print(f"{Fore.GREEN}📡 Подписка на {len(subscribe_args)} новых каналов ({len(to_subscribe)} символов){Style.RESET_ALL}")
+            elif config.CONSOLE_LOG:
+                # Все подписки уже активны
+                print(f"{Fore.CYAN}ℹ️ Все подписки для {len(to_subscribe)} символов уже активны{Style.RESET_ALL}")
         
         # ВАЖНО: Обновляем список символов после всех операций
         self.symbols = new_symbols
@@ -154,14 +170,48 @@ class BybitWebsocketClient:
             
             # Обработка подписки
             if data.get("success") is not None:
-                # Логируем только при первой подписке или при ошибке
-                if config.CONSOLE_LOG:
-                    if data.get("success"):
+                ret_msg = data.get('ret_msg', '')
+                is_already_subscribed = 'already subscribed' in ret_msg.lower()
+                
+                if data.get("success"):
+                    # Успешная подписка
+                    if config.CONSOLE_LOG:
                         if not self._subscription_logged:
                             print(f"{Fore.GREEN}✅ WebSocket подписка успешна{Style.RESET_ALL}")
                             self._subscription_logged = True
+                    # Добавляем подписки в активные (если есть информация о топиках)
+                    if 'data' in data and isinstance(data['data'], list):
+                        for item in data['data']:
+                            if isinstance(item, dict) and 'topic' in item:
+                                self._active_subscriptions.add(item['topic'])
+                else:
+                    # Ошибка подписки
+                    if is_already_subscribed:
+                        # "Already subscribed" - это не критическая ошибка, просто предупреждение
+                        if config.CONSOLE_LOG:
+                            # Извлекаем топик из сообщения для логирования
+                            topic_match = None
+                            if 'topic' in ret_msg or 'publicTrade' in ret_msg or 'orderbook' in ret_msg:
+                                # Пытаемся извлечь топик из сообщения
+                                parts = ret_msg.split(':')
+                                if len(parts) > 1:
+                                    topic_match = parts[-1].strip()
+                            
+                            if topic_match:
+                                print(f"{Fore.YELLOW}⚠️ Подписка уже активна: {topic_match} (это нормально){Style.RESET_ALL}")
+                            else:
+                                print(f"{Fore.YELLOW}⚠️ Подписка уже активна (это нормально){Style.RESET_ALL}")
+                        # Добавляем в активные подписки, если можем определить топик
+                        if 'topic' in ret_msg:
+                            # Пытаемся извлечь топик из сообщения об ошибке
+                            parts = ret_msg.split(':')
+                            if len(parts) > 1:
+                                topic = parts[-1].strip()
+                                self._active_subscriptions.add(topic)
                     else:
-                        print(f"{Fore.RED}❌ WebSocket подписка неудачна: {data.get('ret_msg', 'Unknown')}{Style.RESET_ALL}")
+                        # Другие ошибки - логируем как ошибку
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.RED}❌ WebSocket подписка неудачна: {ret_msg}{Style.RESET_ALL}")
                 return
             
             # Обработка данных
@@ -204,6 +254,8 @@ class BybitWebsocketClient:
         try:
             # Сброс флага логирования при новом подключении
             self._subscription_logged = False
+            # Очищаем активные подписки при новом подключении
+            self._active_subscriptions.clear()
             
             if config.CONSOLE_LOG:
                 print(f"{Fore.CYAN}🔌 Подключение к WebSocket: {self.ws_url}{Style.RESET_ALL}")
