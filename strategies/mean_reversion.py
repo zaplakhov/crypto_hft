@@ -119,10 +119,17 @@ class MeanReversionStrategy(BaseStrategy):
                 if config.CHECK_ORDERBOOK and ob_ratio < obi_threshold:
                     return None
             
+            # Логируем успешный сигнал
+            if config.CONSOLE_LOG:
+                from colorama import Fore, Style
+                from core.logger import print
+                print(f"{Fore.CYAN}🔄 Mean Reversion: {symbol} | Отклонение: {deviation:.2f}σ | RSI: {rsi:.1f} | R:R: {rr:.2f} | Side: {side.upper()}{Style.RESET_ALL}")
+            
             return {
                 'price': current_price,
                 'plan': plan,
                 'strategy': 'mean_reversion',
+                'trigger_msg': f'MR_{side.upper()}',
                 'trigger': f'MEAN_REV_{side.upper()}',
                 'deviation': deviation,
                 'rsi': rsi,

@@ -153,10 +153,18 @@ class MicroTrendStrategy(BaseStrategy):
                 if config.CHECK_ORDERBOOK and ob_ratio < obi_threshold:
                     return None
             
+            # Логируем успешный сигнал
+            if config.CONSOLE_LOG:
+                from colorama import Fore, Style
+                from core.logger import print
+                cross_type_str = 'Golden Cross' if golden_cross else 'Death Cross'
+                print(f"{Fore.CYAN}📈 Micro-Trend: {symbol} | {cross_type_str} | EMA Fast: {ema_fast_value:.6f} | EMA Slow: {ema_slow_value:.6f} | Side: {side.upper()}{Style.RESET_ALL}")
+            
             return {
                 'price': current_price,
                 'plan': plan,
                 'strategy': 'micro_trend',
+                'trigger_msg': f'MT_{side.upper()}',
                 'trigger': f'MICRO_{side.upper()}',
                 'ema_fast': ema_fast_value,
                 'ema_slow': ema_slow_value,

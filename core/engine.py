@@ -124,12 +124,34 @@ class TradingEngine:
             self.orderbook_manager
         )
         self.strategy_router.register_strategy(spike_strategy)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: ⚡ Spike{Style.RESET_ALL}")
+        
         range_strategy = RangeTradingStrategy(self.exchange, self.signal_processor)
         self.strategy_router.register_strategy(range_strategy)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: 📊 Range Trading{Style.RESET_ALL}")
+        
         mean_reversion_strategy = MeanReversionStrategy(self.exchange, self.signal_processor)
         self.strategy_router.register_strategy(mean_reversion_strategy)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: 🔄 Mean Reversion{Style.RESET_ALL}")
+        
         micro_trend_strategy = MicroTrendStrategy(self.exchange, self.signal_processor, self.sliding_window)
         self.strategy_router.register_strategy(micro_trend_strategy)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.GREEN}✅ Зарегистрирована стратегия: 📈 Micro-Trend{Style.RESET_ALL}")
+        
+        # Логируем активную стратегию при старте
+        active_strategy_name = self.strategy_router.get_active_strategy_name()
+        strategy_display = {
+            'spike': '⚡ Spike',
+            'mean_reversion': '🔄 Mean Reversion',
+            'micro_trend': '📈 Micro-Trend',
+            'range_trading': '📊 Range Trading'
+        }.get(active_strategy_name, active_strategy_name)
+        if config.CONSOLE_LOG:
+            print(f"{Fore.MAGENTA}⚙️ Активная стратегия при старте: {strategy_display}{Style.RESET_ALL}")
         
         # Callbacks для WebSocket
         async def handle_trade(data):
@@ -230,8 +252,18 @@ class TradingEngine:
                         print(f"\r[{time_now}] 🔍 WS: {active_symbols} symbols | Latency: {latency_str} | Positions: {open_positions} | Top Z: {top_zscore:.2f} ({symbol_display})", end="")
                     else:
                         time_now = datetime.now().strftime("%H:%M:%S")
+                        # Получаем активную стратегию для дашборда
+                        active_strategy_name_dash = self.strategy_router.get_active_strategy_name() if self.strategy_router else 'spike'
+                        strategy_display_dash = {
+                            'spike': '⚡ Spike',
+                            'mean_reversion': '🔄 MR',
+                            'micro_trend': '📈 MT',
+                            'range_trading': '📊 RT'
+                        }.get(active_strategy_name_dash, active_strategy_name_dash)
+                        
                         header = (
                             f"[{time_now}] 📡 WebSocket Dashboard | "
+                            f"Strategy: {strategy_display_dash} | "
                             f"Symbols: {active_symbols} | "
                             f"Latency: {latency_str} | "
                             f"Positions: {open_positions}"
@@ -246,6 +278,16 @@ class TradingEngine:
                 # Получаем активную стратегию
                 active_strategy = self.strategy_router.get_active_strategy() if self.strategy_router else None
                 active_strategy_name = self.strategy_router.get_active_strategy_name() if self.strategy_router else 'spike'
+                
+                # Логируем активную стратегию в начале цикла (периодически)
+                if config.CONSOLE_LOG and (int(current_time) % 60 == 0):  # Раз в минуту
+                    strategy_display = {
+                        'spike': '⚡ Spike',
+                        'mean_reversion': '🔄 Mean Reversion',
+                        'micro_trend': '📈 Micro-Trend',
+                        'range_trading': '📊 Range Trading'
+                    }.get(active_strategy_name, active_strategy_name)
+                    print(f"{Fore.MAGENTA}⚙️ Активная стратегия: {strategy_display} | Символов в мониторинге: {len(all_volumes)}{Style.RESET_ALL}")
                 
                 for symbol, volume in all_volumes.items():
                     # Обновить детектор
@@ -263,7 +305,9 @@ class TradingEngine:
                                 market_regime_data = await self.signal_processor.regime_detector.detect_regime(
                                     symbol, self.exchange, timeframes=['1h', '4h']
                                 )
-                            except Exception:
+                            except Exception as e:
+                                if config.CONSOLE_LOG:
+                                    print(f"{Fore.YELLOW}⚠️ Ошибка определения режима рынка для {symbol}: {e}{Style.RESET_ALL}")
                                 pass
                         
                         # Получаем текущую цену
@@ -283,23 +327,45 @@ class TradingEngine:
                         if current_time - last_alert <= cooldown_seconds:
                             continue
                         
+                        # Логируем начало проверки (периодически, чтобы не спамить)
+                        # Используем счетчик для более равномерного логирования
+                        log_key_check = f"check_{active_strategy_name}_{symbol}"
+                        if not hasattr(self, '_check_log_counter'):
+                            self._check_log_counter = {}
+                        check_counter = self._check_log_counter.get(log_key_check, 0)
+                        self._check_log_counter[log_key_check] = check_counter + 1
+                        
+                        # Логируем каждые 10 проверок (примерно раз в 10 секунд)
+                        if config.CONSOLE_LOG and check_counter % 10 == 0:
+                            strategy_display = {
+                                'mean_reversion': '🔄 Mean Reversion',
+                                'micro_trend': '📈 Micro-Trend',
+                                'range_trading': '📊 Range Trading'
+                            }.get(active_strategy_name, active_strategy_name)
+                            print(f"{Fore.LIGHTBLACK_EX}🔍 {strategy_display}: проверка {symbol}... (проверка #{check_counter+1}){Style.RESET_ALL}")
+                        
                         # Вызываем активную стратегию
-                        context = await active_strategy.analyze(
-                            symbol=symbol,
-                            exchange=self.exchange,
-                            orderbook_manager=self.orderbook_manager,
-                            sliding_window=self.sliding_window,
-                            market_regime=market_regime_data,
-                            current_price=current_price
-                        )
+                        try:
+                            context = await active_strategy.analyze(
+                                symbol=symbol,
+                                exchange=self.exchange,
+                                orderbook_manager=self.orderbook_manager,
+                                sliding_window=self.sliding_window,
+                                market_regime=market_regime_data,
+                                current_price=current_price
+                            )
+                        except Exception as e:
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.RED}❌ Ошибка анализа {symbol} ({active_strategy_name}): {e}{Style.RESET_ALL}")
+                            continue
                         
                         if context:
                             # Сигнал найден
-                            trigger_msg = context.get('trigger', active_strategy_name.upper())
+                            trigger_msg = context.get('trigger_msg', context.get('trigger', active_strategy_name.upper()))
                             strategy_name = context.get('strategy', active_strategy_name)
                             
                             if config.CONSOLE_LOG:
-                                print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name}{Style.RESET_ALL}")
+                                print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name} | Цена: ${current_price:.6f}{Style.RESET_ALL}")
                             
                             # Логируем сигнал
                             self.storage.log_signal(
@@ -319,6 +385,9 @@ class TradingEngine:
                                 strategy=strategy_name
                             )
                             
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.GREEN}   >>> ✅ Сигнал принят ({strategy_name}), готовим сделку{Style.RESET_ALL}")
+                            
                             # Отправляем в очередь исполнения
                             await self.executor.execution_queue.put_signal(
                                 symbol, context['plan'], context['price'], strategy=strategy_name
@@ -326,6 +395,23 @@ class TradingEngine:
                             
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
                             self.last_alert_time[symbol] = current_time
+                        else:
+                            # Сигнал не найден - логируем отклонение (редко, чтобы не спамить)
+                            # Используем счетчик для более равномерного логирования
+                            log_key = f"{active_strategy_name}_{symbol}"
+                            if not hasattr(self, '_strategy_log_counter'):
+                                self._strategy_log_counter = {}
+                            counter = self._strategy_log_counter.get(log_key, 0)
+                            self._strategy_log_counter[log_key] = counter + 1
+                            
+                            # Логируем каждые 30 проверок (примерно раз в 30 секунд при проверке каждую секунду)
+                            if config.CONSOLE_LOG and counter % 30 == 0:
+                                strategy_display = {
+                                    'mean_reversion': '🔄 Mean Reversion',
+                                    'micro_trend': '📈 Micro-Trend',
+                                    'range_trading': '📊 Range Trading'
+                                }.get(active_strategy_name, active_strategy_name)
+                                print(f"{Fore.LIGHTBLACK_EX}   ℹ️ {strategy_display}: {symbol} - условия не выполнены (проверка #{counter+1}){Style.RESET_ALL}")
                         
                         continue  # Пропускаем spike логику для других стратегий
                     
@@ -600,26 +686,50 @@ class TradingEngine:
                             market_regime_data = await signal_processor.regime_detector.detect_regime(
                                 symbol, self.exchange, timeframes=['1h', '4h']
                             )
-                        except Exception:
+                        except Exception as e:
+                            if config.CONSOLE_LOG:
+                                print(f"{Fore.YELLOW}⚠️ Ошибка определения режима рынка для {symbol}: {e}{Style.RESET_ALL}")
                             pass
                     
+                    # Логируем начало проверки (периодически)
+                    # Используем счетчик для более равномерного логирования
+                    log_key_check = f"check_{active_strategy_name}_{symbol}"
+                    if not hasattr(self, '_check_log_counter'):
+                        self._check_log_counter = {}
+                    check_counter = self._check_log_counter.get(log_key_check, 0)
+                    self._check_log_counter[log_key_check] = check_counter + 1
+                    
+                    # Логируем каждые 5 проверок (примерно раз в 10 секунд при проверке каждые 2 секунды)
+                    if config.CONSOLE_LOG and check_counter % 5 == 0:
+                        strategy_display = {
+                            'mean_reversion': '🔄 Mean Reversion',
+                            'micro_trend': '📈 Micro-Trend',
+                            'range_trading': '📊 Range Trading'
+                        }.get(active_strategy_name, active_strategy_name)
+                        print(f"{Fore.LIGHTBLACK_EX}🔍 {strategy_display}: проверка {symbol}... (проверка #{check_counter+1}){Style.RESET_ALL}")
+                    
                     # Вызываем активную стратегию
-                    context = await active_strategy.analyze(
-                        symbol=symbol,
-                        exchange=self.exchange,
-                        orderbook_manager=None,
-                        sliding_window=None,
-                        market_regime=market_regime_data,
-                        current_price=current_price
-                    )
+                    try:
+                        context = await active_strategy.analyze(
+                            symbol=symbol,
+                            exchange=self.exchange,
+                            orderbook_manager=None,
+                            sliding_window=None,
+                            market_regime=market_regime_data,
+                            current_price=current_price
+                        )
+                    except Exception as e:
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.RED}❌ Ошибка анализа {symbol} ({active_strategy_name}): {e}{Style.RESET_ALL}")
+                        continue
                     
                     if context:
                         # Сигнал найден
-                        trigger_msg = context.get('trigger', active_strategy_name.upper())
+                        trigger_msg = context.get('trigger_msg', context.get('trigger', active_strategy_name.upper()))
                         strategy_name = context.get('strategy', active_strategy_name)
                         
                         if config.CONSOLE_LOG:
-                            print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name}{Style.RESET_ALL}")
+                            print(f"{Fore.CYAN}⚡ {trigger_msg}: {symbol} | Стратегия: {strategy_name} | Цена: ${current_price:.6f}{Style.RESET_ALL}")
                         
                         # Логируем сигнал
                         self.storage.log_signal(
@@ -639,11 +749,31 @@ class TradingEngine:
                             strategy=strategy_name
                         )
                         
+                        if config.CONSOLE_LOG:
+                            print(f"{Fore.GREEN}   >>> ✅ Сигнал принят ({strategy_name}), готовим сделку{Style.RESET_ALL}")
+                        
                         # Исполняем сделку
                         success = await self.executor.execute_trade(symbol, context['plan'], context['price'], strategy=strategy_name)
                         if success:
                             self.dynamic_blacklist[symbol] = time.time() + (config.COOLDOWN_MINUTES * 60)
                             self.last_alert_time[symbol] = current_ts
+                    else:
+                        # Сигнал не найден - логируем отклонение (редко)
+                        # Используем счетчик для более равномерного логирования
+                        log_key = f"{active_strategy_name}_{symbol}"
+                        if not hasattr(self, '_strategy_log_counter'):
+                            self._strategy_log_counter = {}
+                        counter = self._strategy_log_counter.get(log_key, 0)
+                        self._strategy_log_counter[log_key] = counter + 1
+                        
+                        # Логируем каждые 10 проверок (примерно раз в 20 секунд при проверке каждые 2 секунды)
+                        if config.CONSOLE_LOG and counter % 10 == 0:
+                            strategy_display = {
+                                'mean_reversion': '🔄 Mean Reversion',
+                                'micro_trend': '📈 Micro-Trend',
+                                'range_trading': '📊 Range Trading'
+                            }.get(active_strategy_name, active_strategy_name)
+                            print(f"{Fore.LIGHTBLACK_EX}   ℹ️ {strategy_display}: {symbol} - условия не выполнены (проверка #{counter+1}){Style.RESET_ALL}")
             
             # Триггеры для spike стратегии
             is_volume_spike = (vol_delta > config.SPIKE_THRESHOLD_USDT)
