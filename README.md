@@ -13,8 +13,8 @@ Crypro HFT — это HFT скальпер для USDT-перпетуалов By
 - **Volume Spike Detector**: Z-Score анализ всплесков объёма в реальном времени
 - **Кластеризация всплесков**: Фильтрация одиночных всплесков, требование кластеров или улучшения OBI
 - **Мультистратегийный режим (Phase 3)**: Поддержка нескольких стратегий для разных режимов рынка
-  - **Spike Strategy**: Торговля на всплесках объема (основная стратегия)
-  - **Range Trading (v17.2+)**: Торговля в диапазоне с улучшениями:
+  - **Range Trading (v17.2+)**: Торговля в диапазоне с улучшениями (стратегия по умолчанию с v17.3+):
+  - **Spike Strategy**: Торговля на всплесках объема
     - Частичная фиксация (TP1 на Mid-Range, TP2 с отступом от границы)
     - Безубыток после TP1
     - SFP (Swing Failure Pattern) для входа после ложного пробоя
@@ -83,6 +83,14 @@ crypto_hft/
     └── test_mtf_filters.py
 ```
 
+## 📚 Документация
+
+- **[README.md](README.md)** (этот файл) — установка, конфигурация, стратегии, env-переменные, утилиты
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — разбор слоёв Clean Architecture по модулям и методам
+- **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** — деплой как systemd-сервис, обновление, troubleshooting
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — план улучшений качества торговли (частично реализован, см. пометки Phase 1-2 выше)
+- **[CLAUDE.md](CLAUDE.md)** — инструкции для Claude Code при работе с этим репозиторием
+
 ## 🚀 Быстрый старт
 
 ### 1. Установка зависимостей
@@ -131,6 +139,9 @@ AUTO_RANK_INTERVAL_MINUTES=30  # Интервал обновления (мину
 AUTO_RANK_TOP_N=20  # Количество топовых символов
 AUTO_RANK_MIN_VOLUME_USDT=1000000  # Минимальный объем ($)
 
+# Игнор-лист символов (через запятую, применяется ко всем стратегиям)
+IGNORE_LIST=BTC/USDT:USDT,ETH/USDT:USDT,USDC/USDT:USDT  # Символы для исключения из торговли
+
 # Market Regime Detection (Phase 1)
 MARKET_REGIME_ENABLED=1  # Включить определение режима рынка
 TREND_RSI_LIMIT_LOOSE=75  # RSI лимит для сильного тренда
@@ -151,7 +162,7 @@ SPIKE_CLUSTER_WINDOW_SECONDS=300  # Окно кластеризации (сек�
 SPIKE_WITH_OBI_IMPROVEMENT_ENABLED=1  # Разрешить одиночный всплеск при улучшении OBI
 
 # Multi-Strategy Mode (Phase 3)
-ACTIVE_STRATEGY=spike  # 'spike', 'range', 'mean_reversion', 'micro_trend'
+ACTIVE_STRATEGY=range  # 'spike', 'range', 'mean_reversion', 'micro_trend' (по умолчанию: range)
 
 # Range Trading Strategy
 RANGE_TRADING_ENABLED=1  # Включить Range Trading
@@ -246,7 +257,7 @@ AUTO_RANK_TOP_N = 20         # Количество топовых символ�
 AUTO_RANK_MIN_VOLUME_USDT = 1000000  # Минимальный 24h объем для включения ($)
 
 # Мультистратегийный режим (Phase 3)
-ACTIVE_STRATEGY = 'spike'  # 'spike', 'range', 'mean_reversion', 'micro_trend'
+ACTIVE_STRATEGY = 'range'  # 'spike', 'range', 'mean_reversion', 'micro_trend' (по умолчанию: range)
 
 # Range Trading Strategy
 RANGE_TRADING_ENABLED = True
@@ -497,16 +508,17 @@ MICRO_TREND_ENABLED = True
 #### Выбор стратегии
 
 Бот использует **Strategy Router** для выбора активной стратегии:
-- По умолчанию используется **Spike Strategy** (основная стратегия на всплесках объема)
+- По умолчанию используется **Range Trading Strategy** (стратегия по умолчанию с v17.3+)
 - Можно переключить на другую стратегию через конфиг (`ACTIVE_STRATEGY`) или Telegram команду `/strategy`
 - Каждая стратегия имеет свои условия входа и фильтры
 - Все стратегии используют общий `ExecutionEngine` и систему управления рисками
+- Порядок регистрации стратегий: Range Trading → Spike → Mean Reversion → Micro-Trend
 
 **Рекомендации по выбору стратегии:**
-- **Spike**: Используйте когда есть сильные всплески объема (обычно в активные периоды рынка)
-- **Range Trading**: Используйте во флэте, когда цена движется в четком диапазоне
-- **Mean Reversion**: Используйте когда цена сильно отклоняется от среднего и ожидается откат
-- **Micro-Trend**: Используйте при низкой волатильности для ловли коротких трендов
+- **Range Trading** (по умолчанию): Используйте во флэте, когда цена движется в четком диапазоне. Оптимальна для боковых рынков с четкими уровнями поддержки/сопротивления.
+- **Spike**: Используйте когда есть сильные всплески объема (обычно в активные периоды рынка). Эффективна при высокой волатильности и резких движениях.
+- **Mean Reversion**: Используйте когда цена сильно отклоняется от среднего и ожидается откат. Подходит для перекупленных/перепроданных рынков.
+- **Micro-Trend**: Используйте при низкой волатильности для ловли коротких трендов. Эффективна на малых таймфреймах (1m, 3m).
 
 #### Источник данных
 
@@ -730,17 +742,27 @@ MICRO_TREND_ENABLED = True
 3. Каждые `AUTO_RANK_INTERVAL_MINUTES` минут:
    - `_rank_symbols()`:
      - использует:
-       - real-time объём из `sliding_window`,
+       - real-time объём из `sliding_window` (с фильтрацией по `IGNORE_LIST`),
        - Z-Score,
        - количество всплесков,
        - спред,
        - 24h-объём;
+     - **ВАЖНО**: Фильтрует символы из `sliding_window` по `IGNORE_LIST` перед ранжированием;
      - считает **score** для каждого символа;
      - сортирует и берёт топ-N.
    - `_auto_rank_loop()`:
      - сравнивает новый список с текущим;
-     - если список изменился — вызывает `update_subscriptions(new_symbols)` у WebSocket-клиента;
+     - если список изменился:
+       - вызывает `update_subscriptions(new_symbols)` у WebSocket-клиента;
+       - **автоматически очищает** `sliding_window` и `volume_spike_detector` от символов, от которых отписались;
+       - логирует количество удаленных символов;
      - логирует, сколько символов обновлено.
+4. **Периодическая очистка** (каждые 5 минут в основном цикле):
+   - автоматически удаляет неактивные символы из `sliding_window` и `volume_spike_detector`;
+   - фильтрует `all_volumes` по активным подпискам перед обработкой.
+5. **Фильтрация сделок**:
+   - в `handle_trade` проверяется, что символ в активных подписках перед добавлением в `sliding_window`;
+   - сделки для неактивных символов игнорируются.
 
 #### Включение авторанжирования
 
@@ -762,6 +784,31 @@ AUTO_RANK_INTERVAL_MINUTES = 30
 AUTO_RANK_TOP_N = 20
 AUTO_RANK_MIN_VOLUME_USDT = 1_000_000
 ```
+
+#### Управление памятью и очистка неактивных символов (v17.3+)
+
+При работе с авторанжированием бот автоматически управляет памятью:
+
+1. **Автоматическая очистка при обновлении подписок**:
+   - При каждом обновлении списка символов (каждые `AUTO_RANK_INTERVAL_MINUTES` минут)
+   - Автоматически удаляются данные из `sliding_window` и `volume_spike_detector` для символов, от которых отписались
+   - Логируется количество удаленных символов: `🧹 Очищено X символов из sliding_window`
+
+2. **Периодическая очистка** (каждые 5 минут):
+   - В основном цикле WebSocket автоматически удаляются неактивные символы
+   - Предотвращает накопление данных от старых подписок
+   - Фильтрует `all_volumes` по активным подпискам перед обработкой
+
+3. **Фильтрация сделок**:
+   - В `handle_trade` проверяется, что символ в активных подписках
+   - Сделки для неактивных символов игнорируются и не добавляются в `sliding_window`
+
+4. **IGNORE_LIST фильтрация**:
+   - Символы из `IGNORE_LIST` исключаются из ранжирования
+   - Фильтрация применяется как для символов из `sliding_window`, так и для новых символов с биржи
+   - Можно задать через переменную окружения: `IGNORE_LIST=BTC/USDT:USDT,ETH/USDT:USDT`
+
+**Результат**: Количество символов в мониторинге всегда соответствует количеству активных подписок, без накопления "мертвых" данных.
 
 ## 🤖 Telegram команды
 
@@ -924,6 +971,14 @@ python tools/backtest.py --symbol BTC/USDT:USDT --data data/BTC_USDT_USDT_5m.csv
 python tools/export_db.py --output trades.csv
 ```
 
+### Миграция SQLite → PostgreSQL
+
+```bash
+python tools/migrate_sqlite_to_pg.py --sqlite bot_storage.sqlite
+```
+
+Переносит таблицы signals/trades/logs из SQLite в уже настроенный PostgreSQL (`USE_POSTGRES=1`).
+
 ### Healthcheck
 
 ```bash
@@ -953,107 +1008,8 @@ python healthcheck.py
 
 ## 🖥️ Systemd сервис
 
-Для запуска бота как системного сервиса создайте файл `/etc/systemd/system/crypto_hft.service`:
-
-**Вариант 1: Явное указание переменных окружения (рекомендуется)**
-
-```ini
-[Unit]
-Description=Crypro HFT - Crypto HFT Trading Bot
-After=network-online.target
-
-[Service]
-Type=simple
-User=your_user
-WorkingDirectory=/opt/crypto_hft
-Environment="PYTHONUNBUFFERED=1"
-Environment="USE_WEBSOCKET=1"
-EnvironmentFile=-/opt/crypto_hft/.env
-ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-**Вариант 2: Загрузка из .env файла**
-
-```ini
-[Unit]
-Description=Crypro HFT - Crypto HFT Trading Bot
-After=network-online.target
-
-[Service]
-Type=simple
-User=your_user
-WorkingDirectory=/opt/crypto_hft
-Environment="PYTHONUNBUFFERED=1"
-EnvironmentFile=-/opt/crypto_hft/.env
-ExecStart=/opt/crypto_hft/venv/bin/python /opt/crypto_hft/main.py
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-**Важно:** 
-- Префикс `-` перед путем к `.env` означает, что файл опционален (не будет ошибки, если файла нет)
-- Если используете `.env`, добавьте туда `USE_WEBSOCKET=1`
-- После изменения unit файла выполните: `sudo systemctl daemon-reload`
-
-**Управление сервисом:**
-
-```bash
-# Запустить сервис
-sudo systemctl start crypto_hft.service
-
-# Остановить сервис
-sudo systemctl stop crypto_hft.service
-
-# Перезапустить сервис
-sudo systemctl restart crypto_hft.service
-
-# Проверить статус
-sudo systemctl status crypto_hft.service
-
-# Включить автозапуск при загрузке системы
-sudo systemctl enable crypto_hft.service
-
-# Просмотр логов
-sudo journalctl -u crypto_hft.service -f
-```
-
-**Обновление на сервере:**
-
-```bash
-cd /opt/crypto_hft
-
-# Остановить сервис
-sudo systemctl stop crypto_hft.service
-
-# Получить обновления
-git pull origin main
-
-# Обновить зависимости (если нужно)
-source venv/bin/activate
-pip install -r requirements.txt --upgrade
-
-# Запустить сервис
-sudo systemctl start crypto_hft.service
-
-# Проверить статус
-sudo systemctl status crypto_hft.service
-```
-
-**Полезные алиасы:**
-
-```bash
-alias sgupdate='cd /opt/crypto_hft && git pull --rebase origin main && sudo systemctl restart crypto_hft.service'
-alias sglog='journalctl -u crypto_hft.service -f -o cat'
-alias sglog_nonoise="journalctl -u crypto_hft.service -f -o cat | grep --line-buffered -vE '(🔍|📡|ℹ️|WebSocket Dashboard|проверка|пропускаю|условия не выполнены|Список символов не изменился)'"
-```
+Полная инструкция по деплою как systemd-сервиса (unit-файлы, управление, обновление на сервере,
+troubleshooting) вынесена в отдельный документ: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 ## 🔧 Разработка
 
@@ -1086,7 +1042,7 @@ python tests/test_mtf_filters.py
 - **WebSocket**: Для использования WebSocket режима требуется установка `websockets` библиотеки.
 - **PostgreSQL**: Опциональная зависимость `psycopg[binary]` для работы с PostgreSQL.
 - **Phase 1 функции**: Новые функции (Market Regime Detection, Multi-Timeframe Filters, Volume Spike Clustering) включены по умолчанию, но могут быть отключены через переменные окружения.
-- **Phase 3 функции**: Мультистратегийный режим позволяет переключаться между стратегиями для работы в разных режимах рынка. По умолчанию активна Spike стратегия. Другие стратегии можно включить через конфиг и переключить через Telegram или конфиг.
+- **Phase 3 функции**: Мультистратегийный режим позволяет переключаться между стратегиями для работы в разных режимах рынка. По умолчанию (с v17.3+) активна Range Trading стратегия. Другие стратегии можно включить через конфиг и переключить через Telegram или конфиг.
 
 ## 🚨 Важные предупреждения
 

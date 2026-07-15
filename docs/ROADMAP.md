@@ -5,18 +5,18 @@
 
 1. Добавить режимы рынка и тренда
 
-- Ввести понятие «режим рынка» в [strategies/signals.py](Users/deniszaplakhov/projects/crypto_hft/strategies/signals.py): трендовый / флэт / высокая/низкая волатильность на основе ATR и формы цены на старших ТФ.
+- Ввести понятие «режим рынка» в [strategies/signals.py](../strategies/signals.py): трендовый / флэт / высокая/низкая волатильность на основе ATR и формы цены на старших ТФ.
 - Расширить `SignalProcessor.check_global_trend()` для работы с несколькими ТФ (1h + 4h) и вернуть структуру с флагами тренда по каждому ТФ.
 - В `analyze_full_context()` настроить пороги фильтров в зависимости от режима рынка (например, ослабить требования в сильном тренде и усилить во флэте).
 
 2. Мульти-таймфрейм фильтры
 
-- В [strategies/analyzer.py](Users/deniszaplakhov/projects/crypto_hft/strategies/analyzer.py) добавить утилиты для получения EMA/RSI/ATR по разным ТФ.
+- В [strategies/analyzer.py](../strategies/analyzer.py) добавить утилиты для получения EMA/RSI/ATR по разным ТФ.
 - Включить проверку дневного/4h тренда (например, не торговать против дневной EMA200).
 
 3. Кластеризация всплесков объема
 
-- В [strategies/volume_spike.py](Users/deniszaplakhov/projects/crypto_hft/strategies/volume_spike.py) и [core/engine.py](Users/deniszaplakhov/projects/crypto_hft/core/engine.py) добавить логику «серий всплесков»:
+- В [strategies/volume_spike.py](../strategies/volume_spike.py) и [core/engine.py](../core/engine.py) добавить логику «серий всплесков»:
 - считать количество всплесков за последние N минут для символа;
 - позволять сигнал только при наличии серии (например, ≥2 всплесков за короткий период) или при сочетании всплеска и улучшения OBI.
 
@@ -29,7 +29,7 @@
 
 2. Динамический TP/SL
 
-- В [core/risk_manager.py](Users/deniszaplakhov/projects/crypto_hft/core/risk_manager.py) расширить `calculate_trade_plan()`:
+- В [core/risk_manager.py](../core/risk_manager.py) расширить `calculate_trade_plan()`:
 - вариант TP по структуре рынка: локальные swing-high/swing-low, уровни максимального объема, high/low последних N свечей;
 - SL не только по ATR, но и с учетом ближайших локальных экстремумов.
 - Ввести режимы конфигурации: «фикcированный ATR-план» и «структурный план» (переключатель в config/ENV).
@@ -44,7 +44,7 @@
 
 1. Пер-символьная статистика
 
-- В [storage.py](Users/deniszaplakhov/projects/crypto_hft/storage.py) / [storage_pg.py](Users/deniszaplakhov/projects/crypto_hft/storage_pg.py) добавить агрегирующие методы:
+- В [storage.py](../storage.py) / [storage_pg.py](../storage_pg.py) добавить агрегирующие методы:
 - winrate по символу,
 - средний PnL по символу,
 - среднее время сделки.
@@ -68,7 +68,7 @@
 
 1. OBI по уровням
 
-- В [data/orderbook.py](Users/deniszaplakhov/projects/crypto_hft/data/orderbook.py) добавить методы для расчета OBI на разных глубинах стакана:
+- В [data/orderbook.py](../data/orderbook.py) добавить методы для расчета OBI на разных глубинах стакана:
 - отдельно по 1-му уровню, первым 3-м уровням, 10 уровням;
 - В `MarketMicrostructure.check_depth_and_spread()` вернуть дополнительные метрики (например, OBI_1, OBI_3, OBI_10).
 - В `SignalProcessor.analyze_full_context()` использовать их для фильтрации сигналов (например, требовать устойчивый дисбаланс на первых уровнях).
@@ -121,7 +121,7 @@
 
 3. Бэктестирование стратегий
 
-- Расширить [tools/backtest.py](Users/deniszaplakhov/projects/crypto_hft/tools/backtest.py):
+- Расширить [tools/backtest.py](../tools/backtest.py):
 - поддержка прогонов с разными наборами порогов (grid search);
 - сравнение результатов (winrate, средний R:R, просадка) для выбора параметров.
 

@@ -20,6 +20,7 @@ venv/
 *.sqlite-wal
 report.json
 grid_report.json
+supply_data.json
 
 # Игнорировать CSV и JSON файлы в data/, но НЕ Python файлы
 data/*.csv
