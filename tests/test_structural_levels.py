@@ -2,6 +2,7 @@ import unittest
 
 try:
     import pandas as pd
+
     from strategies.structural_levels import StructuralLevelsDetector
 except Exception:  # pragma: no cover
     pd = None
@@ -11,18 +12,23 @@ except Exception:  # pragma: no cover
 class TestStructuralLevels(unittest.TestCase):
     @unittest.skipIf(pd is None or StructuralLevelsDetector is None, "pandas or app modules not available")
     def test_detect_swing_levels_simple_pattern(self):
-        """Простой паттерн с одним явным swing high и swing low."""
+        """Простой паттерн с одним явным swing high и swing low.
+
+        Оба экстремума размещены не на краях серии (индексы 2 и 6 из 11),
+        так как detect_swing_levels структурно не может распознать swing
+        point без полного окна в swing_period свечей по обе стороны.
+        """
         data = {
-            "time": list(range(9)),
-            "open":  [10, 11, 12, 13, 14, 13, 12, 11, 10],
-            "high":  [10, 12, 15, 13, 14, 13, 12, 11, 10],
-            "low":   [9, 10, 11, 12, 13, 12, 11, 10, 9],
-            "close": [10, 11, 14, 13, 13, 12, 11, 10, 9],
-            "volume": [1] * 9,
+            "time": list(range(11)),
+            "open": [13, 12, 11, 12, 13, 14, 13, 12, 11, 12, 13],
+            "high": [13, 12, 11, 12, 13, 15, 13, 12, 11, 12, 13],
+            "low": [13, 12, 9, 12, 13, 12, 13, 12, 9, 12, 13],
+            "close": [13, 12, 11, 12, 13, 14, 13, 12, 11, 12, 13],
+            "volume": [1] * 11,
         }
         df = pd.DataFrame(data)
 
-        levels = StructuralLevelsDetector.detect_swing_levels(df, lookback=9, swing_period=2)
+        levels = StructuralLevelsDetector.detect_swing_levels(df, lookback=11, swing_period=2)
         swing_highs = levels["swing_highs"]
         swing_lows = levels["swing_lows"]
 
@@ -34,9 +40,9 @@ class TestStructuralLevels(unittest.TestCase):
     def test_get_recent_extremes_uses_lookback(self):
         data = {
             "time": list(range(6)),
-            "open":  [10, 11, 12, 13, 14, 15],
-            "high":  [10, 12, 13, 15, 16, 20],
-            "low":   [9, 10, 11, 12, 13, 14],
+            "open": [10, 11, 12, 13, 14, 15],
+            "high": [10, 12, 13, 15, 16, 20],
+            "low": [9, 10, 11, 12, 13, 14],
             "close": [10, 11, 12, 14, 15, 19],
             "volume": [1, 2, 3, 4, 5, 6],
         }
