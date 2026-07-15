@@ -163,6 +163,13 @@ class TradingEngine:
                 symbol_part = topic.split('.')[-1]
                 symbol = f"{symbol_part[:-4]}/USDT:USDT" if symbol_part.endswith('USDT') else symbol_part
                 
+                # Проверяем, что символ в активных подписках
+                if hasattr(self, 'websocket_client') and self.websocket_client:
+                    active_symbols = set(getattr(self.websocket_client, 'symbols', []))
+                    if symbol not in active_symbols:
+                        # Игнорируем сделки для символов, от которых отписались
+                        return
+                
                 trades = data.get('data', [])
                 for trade in trades:
                     volume = float(trade.get('v', 0))  # объем в базовой валюте
@@ -275,6 +282,25 @@ class TradingEngine:
                 
                 # Проверка всех символов на всплески объема
                 all_volumes = self.sliding_window.get_all_volumes(current_time)
+                
+                # Периодическая очистка неактивных символов (каждые 5 минут)
+                if hasattr(self, 'websocket_client') and self.websocket_client and (int(current_time) % 300 == 0):
+                    active_symbols = set(getattr(self.websocket_client, 'symbols', []))
+                    if hasattr(self, 'sliding_window') and self.sliding_window:
+                        removed_count = self.sliding_window.remove_symbols_not_in_list(active_symbols)
+                        if removed_count > 0 and config.CONSOLE_LOG:
+                            print(f"{Fore.YELLOW}🧹 Периодическая очистка: удалено {removed_count} символов из sliding_window{Style.RESET_ALL}")
+                    if hasattr(self, 'volume_spike_detector') and self.volume_spike_detector:
+                        removed_count = self.volume_spike_detector.remove_symbols_not_in_list(active_symbols)
+                        if removed_count > 0 and config.CONSOLE_LOG:
+                            print(f"{Fore.YELLOW}🧹 Периодическая очистка: удалено {removed_count} символов из volume_spike_detector{Style.RESET_ALL}")
+                    # Обновляем all_volumes после очистки
+                    all_volumes = self.sliding_window.get_all_volumes(current_time)
+                
+                # Фильтруем по активным подпискам
+                if hasattr(self, 'websocket_client') and self.websocket_client:
+                    active_symbols = set(getattr(self.websocket_client, 'symbols', []))
+                    all_volumes = {sym: vol for sym, vol in all_volumes.items() if sym in active_symbols}
                 
                 # Получаем активную стратегию
                 active_strategy = self.strategy_router.get_active_strategy() if self.strategy_router else None

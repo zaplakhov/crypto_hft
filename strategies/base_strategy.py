@@ -63,3 +63,4 @@ class BaseStrategy(ABC):
             return getattr(config, 'MICRO_TREND_ENABLED', True)
         return False
 
+
