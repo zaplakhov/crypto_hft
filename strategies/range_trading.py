@@ -116,11 +116,13 @@ class RangeTradingStrategy(BaseStrategy):
         if not self.regime_detector:
             return None
 
+        trend_regime = (market_regime or {}).get("trend_regime") if market_regime else None
         range_info = await self.regime_detector.has_clear_range(
             symbol,
             exchange,
             lookback=getattr(config, "RANGE_LOOKBACK", 50),
             min_width_pct=getattr(config, "RANGE_MIN_WIDTH_PCT", 0.5),
+            trend_regime=trend_regime,
         )
 
         if not range_info.get("has_range", False):
