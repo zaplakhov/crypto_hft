@@ -1278,7 +1278,7 @@ class TradingEngine:
                         try:
                             # Получаем цены из orderbook или exchange
                             tickers = {}
-                            symbols_to_check = list(self.executor.paper_positions.keys())
+                            symbols_to_check = list({pos["symbol"] for pos in self.executor.paper_positions.values()})
                             if not symbols_to_check:
                                 await asyncio.sleep(2)
                                 continue
