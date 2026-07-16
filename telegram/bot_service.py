@@ -145,7 +145,8 @@ class TelegramController:
                     else:
                         tickers = getattr(self.bot, "current_tickers", {})
 
-                    for sym, pos in self.bot.executor.paper_positions.items():
+                    for pos in self.bot.executor.paper_positions.values():
+                        sym = pos["symbol"]
                         entry_price = pos.get("entry", 0)
                         current_price = tickers.get(sym, {}).get("last", entry_price) if tickers else entry_price
                         stake = pos.get("stake", 0)
