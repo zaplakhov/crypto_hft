@@ -400,13 +400,14 @@ class PGStorage:
         mode: str = "paper",
         reason: str = "",
         strategy: Optional[str] = None,
+        position_id: Optional[str] = None,
     ):
         def _do(cur):
             try:
                 cur.execute(
                     """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2,
-                       sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                       sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy, position_id)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (
                         utc_now_iso(),
                         symbol,
@@ -422,6 +423,7 @@ class PGStorage:
                         mode,
                         reason,
                         strategy,
+                        position_id,
                     ),
                 )
             except Exception as e:
@@ -430,8 +432,8 @@ class PGStorage:
                         cur.execute("SELECT setval('trades_id_seq', (SELECT MAX(id) FROM trades), true)")
                         cur.execute(
                             """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2,
-                               sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                               sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy, position_id)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                             (
                                 utc_now_iso(),
                                 symbol,
@@ -447,6 +449,7 @@ class PGStorage:
                                 mode,
                                 reason,
                                 strategy,
+                                position_id,
                             ),
                         )
                     except Exception:
@@ -470,36 +473,65 @@ class PGStorage:
         mode: str = "paper",
         reason: str = "",
         strategy: Optional[str] = None,
+        position_id: Optional[str] = None,
     ):
         def _do(cur):
             try:
-                # Обновляем существующую запись (находим по symbol и ts_close IS NULL)
+                # Обновляем существующую запись. Если передан position_id — закрываем
+                # именно эту позицию (важно при нескольких открытых сделках по символу).
+                # Иначе — прежнее поведение: последняя открытая сделка по symbol.
                 # PostgreSQL не поддерживает ORDER BY/LIMIT в UPDATE напрямую —
-                # выбираем id самой свежей открытой сделки по символу через подзапрос.
-                cur.execute(
-                    """UPDATE trades SET ts_close = %s, exit = %s, pnl_pct = %s, result = %s,
-                       duration_sec = %s, tp1_taken = %s, tp2_taken = %s, exit_reason_detail = %s,
-                       mode = %s, reason = %s, strategy = COALESCE(%s, strategy)
-                       WHERE id = (
-                           SELECT id FROM trades
-                           WHERE symbol = %s AND ts_close IS NULL
-                           ORDER BY ts_open DESC LIMIT 1
-                       )""",
-                    (
-                        utc_now_iso(),
-                        exit_price,
-                        pnl_pct,
-                        result,
-                        duration_sec,
-                        int(tp1_taken) if tp1_taken is not None else None,
-                        int(tp2_taken) if tp2_taken is not None else None,
-                        exit_reason_detail,
-                        mode,
-                        reason,
-                        strategy,
-                        symbol,
-                    ),
-                )
+                # выбираем id самой свежей открытой сделки через подзапрос.
+                if position_id is not None:
+                    cur.execute(
+                        """UPDATE trades SET ts_close = %s, exit = %s, pnl_pct = %s, result = %s,
+                           duration_sec = %s, tp1_taken = %s, tp2_taken = %s, exit_reason_detail = %s,
+                           mode = %s, reason = %s, strategy = COALESCE(%s, strategy)
+                           WHERE id = (
+                               SELECT id FROM trades
+                               WHERE position_id = %s AND ts_close IS NULL
+                               ORDER BY ts_open DESC LIMIT 1
+                           )""",
+                        (
+                            utc_now_iso(),
+                            exit_price,
+                            pnl_pct,
+                            result,
+                            duration_sec,
+                            int(tp1_taken) if tp1_taken is not None else None,
+                            int(tp2_taken) if tp2_taken is not None else None,
+                            exit_reason_detail,
+                            mode,
+                            reason,
+                            strategy,
+                            position_id,
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        """UPDATE trades SET ts_close = %s, exit = %s, pnl_pct = %s, result = %s,
+                           duration_sec = %s, tp1_taken = %s, tp2_taken = %s, exit_reason_detail = %s,
+                           mode = %s, reason = %s, strategy = COALESCE(%s, strategy)
+                           WHERE id = (
+                               SELECT id FROM trades
+                               WHERE symbol = %s AND ts_close IS NULL
+                               ORDER BY ts_open DESC LIMIT 1
+                           )""",
+                        (
+                            utc_now_iso(),
+                            exit_price,
+                            pnl_pct,
+                            result,
+                            duration_sec,
+                            int(tp1_taken) if tp1_taken is not None else None,
+                            int(tp2_taken) if tp2_taken is not None else None,
+                            exit_reason_detail,
+                            mode,
+                            reason,
+                            strategy,
+                            symbol,
+                        ),
+                    )
             except Exception as e:
                 # Если обновление не сработало (нет открытой позиции), создаем новую запись
                 if "no rows" not in str(e).lower():

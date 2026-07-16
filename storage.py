@@ -267,11 +267,12 @@ class Storage:
         mode: str = "paper",
         reason: str = "",
         strategy: Optional[str] = None,
+        position_id: Optional[str] = None,
     ):
         self.conn.execute(
             """INSERT INTO trades(ts_open, symbol, side, entry, sl, tp, tp1, tp2,
-               sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               sl_after_tp1, entry_quality, plan_mode, mode, reason, strategy, position_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 utc_now_iso(),
                 symbol,
@@ -287,6 +288,7 @@ class Storage:
                 mode,
                 reason,
                 strategy,
+                position_id,
             ),
         )
         self.conn.commit()
@@ -305,34 +307,63 @@ class Storage:
         mode: str = "paper",
         reason: str = "",
         strategy: Optional[str] = None,
+        position_id: Optional[str] = None,
     ):
-        # Обновляем существующую запись (находим по symbol и ts_close IS NULL).
+        # Обновляем существующую запись. Если передан position_id — закрываем
+        # именно эту позицию (важно при нескольких открытых сделках по символу).
+        # Иначе — прежнее поведение: последняя открытая сделка по symbol.
         # ORDER BY/LIMIT в UPDATE недоступны в стандартной сборке SQLite —
         # выбираем id самой свежей открытой сделки через подзапрос.
-        self.conn.execute(
-            """UPDATE trades SET ts_close = ?, exit = ?, pnl_pct = ?, result = ?,
-               duration_sec = ?, tp1_taken = ?, tp2_taken = ?, exit_reason_detail = ?,
-               mode = ?, reason = ?, strategy = COALESCE(?, strategy)
-               WHERE id = (
-                   SELECT id FROM trades
-                   WHERE symbol = ? AND ts_close IS NULL
-                   ORDER BY ts_open DESC LIMIT 1
-               )""",
-            (
-                utc_now_iso(),
-                exit_price,
-                pnl_pct,
-                result,
-                duration_sec,
-                int(tp1_taken) if tp1_taken is not None else None,
-                int(tp2_taken) if tp2_taken is not None else None,
-                exit_reason_detail,
-                mode,
-                reason,
-                strategy,
-                symbol,
-            ),
-        )
+        if position_id is not None:
+            self.conn.execute(
+                """UPDATE trades SET ts_close = ?, exit = ?, pnl_pct = ?, result = ?,
+                   duration_sec = ?, tp1_taken = ?, tp2_taken = ?, exit_reason_detail = ?,
+                   mode = ?, reason = ?, strategy = COALESCE(?, strategy)
+                   WHERE id = (
+                       SELECT id FROM trades
+                       WHERE position_id = ? AND ts_close IS NULL
+                       ORDER BY ts_open DESC LIMIT 1
+                   )""",
+                (
+                    utc_now_iso(),
+                    exit_price,
+                    pnl_pct,
+                    result,
+                    duration_sec,
+                    int(tp1_taken) if tp1_taken is not None else None,
+                    int(tp2_taken) if tp2_taken is not None else None,
+                    exit_reason_detail,
+                    mode,
+                    reason,
+                    strategy,
+                    position_id,
+                ),
+            )
+        else:
+            self.conn.execute(
+                """UPDATE trades SET ts_close = ?, exit = ?, pnl_pct = ?, result = ?,
+                   duration_sec = ?, tp1_taken = ?, tp2_taken = ?, exit_reason_detail = ?,
+                   mode = ?, reason = ?, strategy = COALESCE(?, strategy)
+                   WHERE id = (
+                       SELECT id FROM trades
+                       WHERE symbol = ? AND ts_close IS NULL
+                       ORDER BY ts_open DESC LIMIT 1
+                   )""",
+                (
+                    utc_now_iso(),
+                    exit_price,
+                    pnl_pct,
+                    result,
+                    duration_sec,
+                    int(tp1_taken) if tp1_taken is not None else None,
+                    int(tp2_taken) if tp2_taken is not None else None,
+                    exit_reason_detail,
+                    mode,
+                    reason,
+                    strategy,
+                    symbol,
+                ),
+            )
         self.conn.commit()
 
     def log_event(self, level: str, message: str, context: Optional[Dict[str, Any]] = None):
