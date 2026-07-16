@@ -1,33 +1,41 @@
 import os
+
 try:
     from dotenv import load_dotenv
 except Exception:
     # dotenv опционален для тестов/CI
     def load_dotenv(*args, **kwargs):
         return None
+
+
 try:
     from colorama import Fore, Style
 except Exception:  # pragma: no cover
+
     class Dummy:
         RED = YELLOW = GREEN = LIGHTBLACK_EX = BLACK = MAGENTA = ""
+
     class DummyStyle:
         RESET_ALL = ""
         BRIGHT = ""
+
     Fore = Dummy()
     Style = DummyStyle()
 
 load_dotenv()
 
+
 # Удобный парсер булевых флагов из окружения
 def env_flag(name: str, default: bool = False) -> bool:
     return str(os.getenv(name, str(default))).lower() in ("1", "true", "yes", "y", "on")
 
+
 # ==========================================
 # 🎚️ РЕЖИМЫ РАБОТЫ
 # ==========================================
-TESTNET_MODE = env_flag("TESTNET_MODE", False)        # False = REAL MONEY (Mainnet)
-PAPER_TRADING = env_flag("PAPER_TRADING", True)        # True = Симуляция (Деньги не тратим)
-CONSOLE_LOG = env_flag("CONSOLE_LOG", True)          # True = Видеть матрицу в консоли
+TESTNET_MODE = env_flag("TESTNET_MODE", False)  # False = REAL MONEY (Mainnet)
+PAPER_TRADING = env_flag("PAPER_TRADING", True)  # True = Симуляция (Деньги не тратим)
+CONSOLE_LOG = env_flag("CONSOLE_LOG", True)  # True = Видеть матрицу в консоли
 USE_WEBSOCKET = env_flag("USE_WEBSOCKET", False)  # True = WebSocket режим (v17), False = REST (v16)
 
 # ==========================================
@@ -36,9 +44,9 @@ USE_WEBSOCKET = env_flag("USE_WEBSOCKET", False)  # True = WebSocket режим 
 # ==========================================
 
 # 1. Чувствительность (триггеры)
-MIN_24H_VOLUME = 5_000_000      # $1M: отсеиваем неликвид
-SPIKE_THRESHOLD_USDT = 15_000   # объём за 1 цикл
-PRICE_JUMP_PERCENT = 0.6        # скачок цены за цикл
+MIN_24H_VOLUME = 5_000_000  # $1M: отсеиваем неликвид
+SPIKE_THRESHOLD_USDT = 15_000  # объём за 1 цикл
+PRICE_JUMP_PERCENT = 0.6  # скачок цены за цикл
 
 # 2. Стратегия (фильтры)
 CHECK_TREND = True
@@ -46,51 +54,51 @@ CHECK_RSI = True
 CHECK_SPREAD = True
 CHECK_ORDERBOOK = True
 CHECK_PUMP = True
-CHECK_SUPPLY = True            # при желании включить CG
+CHECK_SUPPLY = True  # при желании включить CG
 
 # 3. Пороги
 RSI_LIMIT = 70
 ATR_MULTIPLIER = 2.5
-MAX_PUMP_PERCENT = 30.0         # блокируем, если уже +30%
-MAX_SPREAD_PERCENT = 0.5        # спред не шире 0.5%
-MAX_SUPPLY_INFLATION = 100.0 
+MAX_PUMP_PERCENT = 30.0  # блокируем, если уже +30%
+MAX_SPREAD_PERCENT = 0.5  # спред не шире 0.5%
+MAX_SUPPLY_INFLATION = 100.0
 ORDERBOOK_DEPTH = 20
-IMBALANCE_THRESHOLD = 1.1       # стакан должен быть на стороне бидов
-TRAIL_AFTER_PCT = 1.5           # % прибыли, после которого включается трейлинг (0 = выкл)
-TRAIL_OFFSET_PCT = 0.5         # отступ трейла от максимума в %
-TIMEOUT_MINUTES = 45            # закрывать позицию по времени, если 0 - не закрывать
-BREAKEVEN_AFTER_PCT = 0.8       # при прибыли >= X% переносим SL в безубыток (0 = выкл)
-PARTIAL_TP_PCT = 1.0            # при прибыли >= X% забираем часть позиции (0 = выкл)
-PARTIAL_TP_SIZE = 0.5           # доля позиции для частичной фиксации (0-1)
+IMBALANCE_THRESHOLD = 1.1  # стакан должен быть на стороне бидов
+TRAIL_AFTER_PCT = 1.5  # % прибыли, после которого включается трейлинг (0 = выкл)
+TRAIL_OFFSET_PCT = 0.5  # отступ трейла от максимума в %
+TIMEOUT_MINUTES = 45  # закрывать позицию по времени, если 0 - не закрывать
+BREAKEVEN_AFTER_PCT = 0.8  # при прибыли >= X% переносим SL в безубыток (0 = выкл)
+PARTIAL_TP_PCT = 1.0  # при прибыли >= X% забираем часть позиции (0 = выкл)
+PARTIAL_TP_SIZE = 0.5  # доля позиции для частичной фиксации (0-1)
 
 # ==========================================
 # 🔑 КЛЮЧИ (НЕ ТРОГАТЬ)
 # ==========================================
-TG_BOT_TOKEN = os.getenv('TG_BOT_TOKEN')
-TG_CHAT_ID = os.getenv('TG_CHAT_ID')
+TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN")
+TG_CHAT_ID = os.getenv("TG_CHAT_ID")
 
 if TESTNET_MODE:
     print(f"{Fore.YELLOW}🚧 ЗАГРУЗКА: TESTNET (SANDBOX){Style.RESET_ALL}")
-    BYBIT_API_KEY = os.getenv('BYBIT_TESTNET_API_KEY')
-    BYBIT_SECRET = os.getenv('BYBIT_TESTNET_SECRET')
+    BYBIT_API_KEY = os.getenv("BYBIT_TESTNET_API_KEY")
+    BYBIT_SECRET = os.getenv("BYBIT_TESTNET_SECRET")
     TRADES_FILE = "trades_testnet.csv"
 else:
     print(f"{Fore.RED}🔥 ЗАГРУЗКА: MAINNET (REAL MARKET DATA){Style.RESET_ALL}")
-    BYBIT_API_KEY = os.getenv('BYBIT_MAINNET_API_KEY')
-    BYBIT_SECRET = os.getenv('BYBIT_MAINNET_SECRET')
+    BYBIT_API_KEY = os.getenv("BYBIT_MAINNET_API_KEY")
+    BYBIT_SECRET = os.getenv("BYBIT_MAINNET_SECRET")
     TRADES_FILE = "trades_paper_mainnet.csv"
 
 # --- ТЕХНИЧЕСКИЕ ПАРАМЕТРЫ ---
-DEPOSIT_PER_TRADE = float(os.getenv("DEPOSIT_PER_TRADE", "20.0"))    
-MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", "10"))      
-LEVERAGE = int(os.getenv("LEVERAGE", "5"))                
-POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "2.0"))         
-TIMEFRAME = os.getenv("TIMEFRAME", "5m")            
-TREND_TIMEFRAME = os.getenv("TREND_TIMEFRAME", "1h")      
-LOOKBACK_CANDLES = int(os.getenv("LOOKBACK_CANDLES", "50"))       
-EMA_PERIOD = int(os.getenv("EMA_PERIOD", "200"))            
-COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "120"))       
-COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "0"))        # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
+DEPOSIT_PER_TRADE = float(os.getenv("DEPOSIT_PER_TRADE", "20.0"))
+MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", "10"))
+LEVERAGE = int(os.getenv("LEVERAGE", "5"))
+POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "2.0"))
+TIMEFRAME = os.getenv("TIMEFRAME", "5m")
+TREND_TIMEFRAME = os.getenv("TREND_TIMEFRAME", "1h")
+LOOKBACK_CANDLES = int(os.getenv("LOOKBACK_CANDLES", "50"))
+EMA_PERIOD = int(os.getenv("EMA_PERIOD", "200"))
+COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "120"))
+COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "0"))  # Внутри цикла анализов (анти-спам), 0 = без доп. кулдауна
 SUPPLY_FILE = "supply_data.json"
 # Игнор лист символов (можно задать через переменную окружения IGNORE_LIST через запятую)
 # Символы из этого списка будут игнорироваться для ВСЕХ стратегий
@@ -99,21 +107,21 @@ if _env_ignore_list:
     IGNORE_LIST = [s.strip() for s in _env_ignore_list.split(",") if s.strip()]
 else:
     IGNORE_LIST = [
-        'USDC/USDT:USDT',  # Стабильная монета
-        'BTC/USDT:USDT',   # Дорогие монеты (можно убрать, если хотите торговать)
-        'ETH/USDT:USDT'    # Дорогие монеты (можно убрать, если хотите торговать)
+        "USDC/USDT:USDT",  # Стабильная монета
+        "BTC/USDT:USDT",  # Дорогие монеты (можно убрать, если хотите торговать)
+        "ETH/USDT:USDT",  # Дорогие монеты (можно убрать, если хотите торговать)
     ]  # Значение по умолчанию
-DB_FILE = os.getenv("DB_FILE", "bot_storage.sqlite")   # Хранилище сигналов/сделок/логов
-PAPER_START_BALANCE = 100.0      # стартовый бумажный депозит (имитация баланса USDT)
-POSITION_SIZE_PCT = 0.05         # 5% от equity в сделку (cap)
-RISK_PER_TRADE_PCT = 0.01        # целевой риск по стопу, доля equity (1%)
-MAX_TOTAL_RISK_PCT = 0.1         # суммарный риск по всем позициям (10% equity)
-TRADING_FEE_RATE = 0.00055       # базовая спот-комиссия Bybit taker 0.055% (учёт в paper)
+DB_FILE = os.getenv("DB_FILE", "bot_storage.sqlite")  # Хранилище сигналов/сделок/логов
+PAPER_START_BALANCE = 100.0  # стартовый бумажный депозит (имитация баланса USDT)
+POSITION_SIZE_PCT = 0.05  # 5% от equity в сделку (cap)
+RISK_PER_TRADE_PCT = 0.01  # целевой риск по стопу, доля equity (1%)
+MAX_TOTAL_RISK_PCT = 0.1  # суммарный риск по всем позициям (10% equity)
+TRADING_FEE_RATE = 0.00055  # базовая спот-комиссия Bybit taker 0.055% (учёт в paper)
 TAKER_FEE_RATE = TRADING_FEE_RATE  # alias для совместимости
-SLIPPAGE_PCT = 0.02              # симуляция проскальзывания в %, каждая сторона
+SLIPPAGE_PCT = 0.02  # симуляция проскальзывания в %, каждая сторона
 RESET_STATS_ON_START = env_flag("RESET_STATS_ON_START", False)  # очищать статистику сигналов/сделок при запуске
-USE_POSTGRES = env_flag("USE_POSTGRES", False)                  # переключиться на PostgreSQL вместо SQLite
-PG_DSN = os.getenv("PG_DSN")     # опционально явный DSN: postgres://user:pass@host:port/db
+USE_POSTGRES = env_flag("USE_POSTGRES", False)  # переключиться на PostgreSQL вместо SQLite
+PG_DSN = os.getenv("PG_DSN")  # опционально явный DSN: postgres://user:pass@host:port/db
 PG_HOST = os.getenv("PG_HOST", "localhost")
 PG_PORT = int(os.getenv("PG_PORT", "5432"))
 PG_USER = os.getenv("PG_USER", "")
@@ -130,7 +138,7 @@ _env_websocket_symbols = os.getenv("WEBSOCKET_SYMBOLS")
 if _env_websocket_symbols:
     WEBSOCKET_SYMBOLS = [s.strip() for s in _env_websocket_symbols.split(",") if s.strip()]
 else:
-    WEBSOCKET_SYMBOLS = ['BTC/USDT:USDT', 'ETH/USDT:USDT']  # Значение по умолчанию
+    WEBSOCKET_SYMBOLS = ["BTC/USDT:USDT", "ETH/USDT:USDT"]  # Значение по умолчанию
 
 SLIDING_WINDOW_SECONDS = int(os.getenv("SLIDING_WINDOW_SECONDS", "60"))  # Размер окна для расчета объемов (секунды)
 ZSCORE_WINDOW_SECONDS = int(os.getenv("ZSCORE_WINDOW_SECONDS", "300"))  # Размер окна для истории Z-Score (секунды)
@@ -141,7 +149,9 @@ WEBSOCKET_RECONNECT_DELAY = int(os.getenv("WEBSOCKET_RECONNECT_DELAY", "5"))  # 
 AUTO_RANK_SYMBOLS = env_flag("AUTO_RANK_SYMBOLS", False)  # Включить авторанжирование символов
 AUTO_RANK_INTERVAL_MINUTES = int(os.getenv("AUTO_RANK_INTERVAL_MINUTES", "30"))  # Интервал обновления ранга (минуты)
 AUTO_RANK_TOP_N = int(os.getenv("AUTO_RANK_TOP_N", "20"))  # Количество топовых символов для подписки
-AUTO_RANK_MIN_VOLUME_USDT = float(os.getenv("AUTO_RANK_MIN_VOLUME_USDT", "1000000"))  # Минимальный объем для включения в ранжирование
+AUTO_RANK_MIN_VOLUME_USDT = float(
+    os.getenv("AUTO_RANK_MIN_VOLUME_USDT", "1000000")
+)  # Минимальный объем для включения в ранжирование
 
 # ==========================================
 # 📊 MARKET REGIME DETECTION (Phase 1)
@@ -165,8 +175,12 @@ MTF_CACHE_TTL_SECONDS = int(os.getenv("MTF_CACHE_TTL_SECONDS", "30"))  # TTL к�
 # ==========================================
 SPIKE_CLUSTER_ENABLED = env_flag("SPIKE_CLUSTER_ENABLED", True)  # Включить кластеризацию всплесков
 SPIKE_CLUSTER_MIN_SPIKES = int(os.getenv("SPIKE_CLUSTER_MIN_SPIKES", "2"))  # Минимум всплесков для кластера
-SPIKE_CLUSTER_WINDOW_SECONDS = int(os.getenv("SPIKE_CLUSTER_WINDOW_SECONDS", "300"))  # Окно кластеризации (секунды, 5 минут)
-SPIKE_WITH_OBI_IMPROVEMENT_ENABLED = env_flag("SPIKE_WITH_OBI_IMPROVEMENT_ENABLED", True)  # Разрешить одиночный всплеск при улучшении OBI
+SPIKE_CLUSTER_WINDOW_SECONDS = int(
+    os.getenv("SPIKE_CLUSTER_WINDOW_SECONDS", "300")
+)  # Окно кластеризации (секунды, 5 минут)
+SPIKE_WITH_OBI_IMPROVEMENT_ENABLED = env_flag(
+    "SPIKE_WITH_OBI_IMPROVEMENT_ENABLED", True
+)  # Разрешить одиночный всплеск при улучшении OBI
 
 # ==========================================
 # 🎯 ENTRY OPTIMIZATION (Phase 2)
@@ -174,10 +188,16 @@ SPIKE_WITH_OBI_IMPROVEMENT_ENABLED = env_flag("SPIKE_WITH_OBI_IMPROVEMENT_ENABLE
 PULLBACK_ENTRY_ENABLED = env_flag("PULLBACK_ENTRY_ENABLED", True)  # Включить режим ожидания pullback
 PULLBACK_TIMEFRAME = os.getenv("PULLBACK_TIMEFRAME", "1m")  # Таймфрейм для pullback (1m или 3m)
 PULLBACK_EMA_PERIOD = int(os.getenv("PULLBACK_EMA_PERIOD", "20"))  # Период EMA для pullback
-PULLBACK_TIMEOUT_SECONDS = int(os.getenv("PULLBACK_TIMEOUT_SECONDS", "60"))  # Максимальное время ожидания pullback (секунды)
-PULLBACK_MAX_DISTANCE_PCT = float(os.getenv("PULLBACK_MAX_DISTANCE_PCT", "0.5"))  # Максимальное расстояние от EMA для входа (%)
+PULLBACK_TIMEOUT_SECONDS = int(
+    os.getenv("PULLBACK_TIMEOUT_SECONDS", "60")
+)  # Максимальное время ожидания pullback (секунды)
+PULLBACK_MAX_DISTANCE_PCT = float(
+    os.getenv("PULLBACK_MAX_DISTANCE_PCT", "0.5")
+)  # Максимальное расстояние от EMA для входа (%)
 ENTRY_QUALITY_THRESHOLD = float(os.getenv("ENTRY_QUALITY_THRESHOLD", "0.7"))  # Минимальное качество входа (0-1)
-ENTRY_QUALITY_STAKE_REDUCTION = env_flag("ENTRY_QUALITY_STAKE_REDUCTION", True)  # Уменьшать stake при плохом качестве входа
+ENTRY_QUALITY_STAKE_REDUCTION = env_flag(
+    "ENTRY_QUALITY_STAKE_REDUCTION", True
+)  # Уменьшать stake при плохом качестве входа
 
 # ==========================================
 # 📐 STRUCTURAL TP/SL (Phase 2)
@@ -219,7 +239,9 @@ SPIKE_CLUSTER_ZSCORE_BYPASS = float(os.getenv("SPIKE_CLUSTER_ZSCORE_BYPASS", "4.
 SPIKE_CLUSTER_ADAPTIVE = env_flag("SPIKE_CLUSTER_ADAPTIVE", True)  # Включить адаптивную кластеризацию
 
 # Daily Trend Check (Phase 1 Calibration)
-DAILY_TREND_BYPASS_ZSCORE = float(os.getenv("DAILY_TREND_BYPASS_ZSCORE", "4.0"))  # Порог для bypass проверки дневного тренда
+DAILY_TREND_BYPASS_ZSCORE = float(
+    os.getenv("DAILY_TREND_BYPASS_ZSCORE", "4.0")
+)  # Порог для bypass проверки дневного тренда
 DAILY_TREND_WARN_ONLY = env_flag("DAILY_TREND_WARN_ONLY", False)  # Только предупреждать вместо отклонения
 
 # Z-Score Improvements (Phase 1 Calibration)
@@ -251,12 +273,22 @@ RANGE_SFP_LOOKBACK = int(os.getenv("RANGE_SFP_LOOKBACK", "3"))  # Сколько
 
 RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут до принудительного закрытия (Time-based exit)
 
+# Range Trading Rework (2026-07)
+RANGE_ENTRY_OFFSET_PCT = float(
+    os.getenv("RANGE_ENTRY_OFFSET_PCT", "0.05")
+)  # отступ входа внутрь диапазона от границы, %
+RANGE_MIN_SL_PCT = float(os.getenv("RANGE_MIN_SL_PCT", "0.4"))  # минимальная дистанция SL от входа, %
+RANGE_SL_ATR_MULT = float(os.getenv("RANGE_SL_ATR_MULT", "1.0"))  # множитель ATR для минимума SL
+RANGE_REQUIRE_FLAT = env_flag("RANGE_REQUIRE_FLAT", True)  # требовать FLAT-режим для входа
+
 # Mean Reversion Strategy
 MEAN_REVERSION_ENABLED = env_flag("MEAN_REVERSION_ENABLED", True)  # Включить Mean Reversion
 MEAN_REVERSION_LOOKBACK = int(os.getenv("MEAN_REVERSION_LOOKBACK", "20"))  # Количество свечей для расчета среднего
 MEAN_REVERSION_DEVIATION = float(os.getenv("MEAN_REVERSION_DEVIATION", "2.0"))  # Стандартных отклонений для входа
 MEAN_REVERSION_MIN_RR = float(os.getenv("MEAN_REVERSION_MIN_RR", "1.2"))  # Минимальный R:R для Mean Reversion
-MEAN_REVERSION_MAX_RSI = float(os.getenv("MEAN_REVERSION_MAX_RSI", "75"))  # Максимальный RSI для входа (перекупленность)
+MEAN_REVERSION_MAX_RSI = float(
+    os.getenv("MEAN_REVERSION_MAX_RSI", "75")
+)  # Максимальный RSI для входа (перекупленность)
 MEAN_REVERSION_MIN_RSI = float(os.getenv("MEAN_REVERSION_MIN_RSI", "25"))  # Минимальный RSI для входа (перепроданность)
 MEAN_REVERSION_ATR_MULTIPLIER = float(os.getenv("MEAN_REVERSION_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для SL
 
@@ -265,5 +297,7 @@ MICRO_TREND_ENABLED = env_flag("MICRO_TREND_ENABLED", True)  # Включить 
 MICRO_TREND_TIMEFRAME = os.getenv("MICRO_TREND_TIMEFRAME", "1m")  # Таймфрейм для микро-трендов
 MICRO_TREND_EMA_FAST = int(os.getenv("MICRO_TREND_EMA_FAST", "9"))  # Период быстрой EMA
 MICRO_TREND_EMA_SLOW = int(os.getenv("MICRO_TREND_EMA_SLOW", "21"))  # Период медленной EMA
-MICRO_TREND_MIN_VOLUME_RATIO = float(os.getenv("MICRO_TREND_MIN_VOLUME_RATIO", "1.2"))  # Объем выше среднего (коэффициент)
+MICRO_TREND_MIN_VOLUME_RATIO = float(
+    os.getenv("MICRO_TREND_MIN_VOLUME_RATIO", "1.2")
+)  # Объем выше среднего (коэффициент)
 MICRO_TREND_ATR_MULTIPLIER = float(os.getenv("MICRO_TREND_ATR_MULTIPLIER", "1.5"))  # Множитель ATR для TP/SL
