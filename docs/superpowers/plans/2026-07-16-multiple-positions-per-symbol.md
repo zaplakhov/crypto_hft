@@ -190,10 +190,12 @@ Expected: PASS.
 - `log_trade_open`: добавить `position_id: Optional[str] = None` в сигнатуру; в оба INSERT (основной и retry после `setval`) добавить колонку `position_id` и значение `position_id` (заменить список колонок на `..., strategy, position_id` и добавить ещё один `%s` + значение в кортеж).
 - `log_trade_close`: добавить `position_id: Optional[str] = None` в сигнатуру; в основном UPDATE, когда `position_id is not None`, заменить условие подзапроса `WHERE symbol = %s AND ts_close IS NULL` на `WHERE position_id = %s AND ts_close IS NULL` и передавать `position_id` вместо `symbol`; при `position_id is None` оставить прежнее по `symbol`.
 
-- [ ] **Step 7: ruff + весь набор тестов**
+- [ ] **Step 7: ruff (только изменённые файлы) + весь набор тестов**
 
-Run: `ruff check . && ruff format . && python -m pytest tests/ -q`
-Expected: без ошибок, тесты зелёные.
+Репо имеет предсуществующий lint-долг в чужих файлах — линтуем только изменённые.
+
+Run: `ruff check storage.py storage_pg.py tests/test_storage_position_id.py && ruff format storage.py storage_pg.py tests/test_storage_position_id.py && python -m pytest tests/ -q`
+Expected: без ошибок по этим файлам, тесты зелёные.
 
 - [ ] **Step 8: Commit**
 
@@ -618,10 +620,12 @@ git commit -m "fix(backtest): поиск/закрытие позиции по sy
 **Interfaces:**
 - Consumes: всё выше.
 
-- [ ] **Step 1: Полный прогон тестов и линтера**
+- [ ] **Step 1: Полный прогон тестов и линтера по затронутым файлам**
 
-Run: `ruff check . && ruff format --check . && python -m pytest tests/ -q`
-Expected: линтер чистый, все тесты зелёные.
+Репо имеет предсуществующий lint-долг (~1118 ruff-ошибок в чужих файлах), поэтому линтуем ТОЛЬКО файлы этой задачи, не весь проект.
+
+Run: `ruff check storage.py storage_pg.py core/execution.py core/engine.py telegram/bot_service.py tools/backtest.py tests/test_storage_position_id.py tests/test_multi_position.py && ruff format --check storage.py storage_pg.py core/execution.py core/engine.py telegram/bot_service.py tools/backtest.py tests/test_storage_position_id.py tests/test_multi_position.py && python -m pytest tests/ -q`
+Expected: линтер по перечисленным файлам чистый, все тесты зелёные.
 
 - [ ] **Step 2: Обновить README (Telegram-команды)**
 
