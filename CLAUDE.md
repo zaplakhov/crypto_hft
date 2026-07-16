@@ -52,3 +52,6 @@ before considering Python changes done.
 
 Only `main` is active. The `old_crypto_hft` branch is an abandoned snapshot (last commit
 2025-11-25, 86 commits behind `main`) — ignore it.
+
+Do NOT add a `Co-Authored-By: Claude ...` trailer (or any Claude/Anthropic co-author line)
+to commit messages in this repo. Keep commit messages clean of AI attribution.
