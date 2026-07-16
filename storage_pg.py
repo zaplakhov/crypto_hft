@@ -538,8 +538,9 @@ class PGStorage:
                     try:
                         cur.execute(
                             """INSERT INTO trades(ts_close, symbol, entry, exit, pnl_pct, result,
-                               duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason, strategy)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                               duration_sec, tp1_taken, tp2_taken, exit_reason_detail, mode, reason,
+                               strategy, position_id)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                             (
                                 utc_now_iso(),
                                 symbol,
@@ -554,6 +555,7 @@ class PGStorage:
                                 mode,
                                 reason,
                                 strategy,
+                                position_id,
                             ),
                         )
                     except Exception:
