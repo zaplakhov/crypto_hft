@@ -161,6 +161,10 @@ class PGStorage:
                 cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS strategy TEXT")
             except Exception:
                 pass
+            try:
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS position_id TEXT")
+            except Exception:
+                pass
             cur.execute("""
             CREATE TABLE IF NOT EXISTS logs (
                 id SERIAL PRIMARY KEY,

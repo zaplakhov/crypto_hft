@@ -122,6 +122,10 @@ class Storage:
             self.conn.execute("ALTER TABLE trades ADD COLUMN strategy TEXT")
         except Exception:
             pass
+        try:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN position_id TEXT")
+        except Exception:
+            pass
         self.conn.execute("""
         CREATE TABLE IF NOT EXISTS logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
