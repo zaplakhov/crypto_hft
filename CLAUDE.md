@@ -35,6 +35,23 @@ In `config.py`: `TESTNET_MODE` (default `False` = **mainnet**) and `PAPER_TRADIN
 `TESTNET_MODE=False` AND `PAPER_TRADING=False`. Never flip `PAPER_TRADING` to `False` in code,
 examples, or suggestions without the user explicitly confirming they want live trading.
 
+## Bybit skill: no live orders while testing
+
+The vendored `bybit-trading` skill (`.claude/skills/bybit-trading/`) can place **real
+mainnet orders**. It is installed for future live trading, but we are currently in
+paper/testing mode. Barrier rules — follow strictly:
+
+- **While `config.PAPER_TRADING` is `True` (the current, default state): do NOT execute
+  any mainnet write operation via the skill** (place/cancel/amend order, set leverage,
+  transfer, withdraw, convert, staking, etc.). Read-only market/account queries are fine.
+- If you need the skill's write path for debugging, use **Testnet only** (`BYBIT_ENV=testnet`)
+  — no real funds. Never switch it to mainnet writes on your own initiative.
+- Executing real mainnet orders is allowed ONLY after the user has explicitly turned off
+  paper mode AND confirmed live trading in that same request. Treat it like flipping
+  `PAPER_TRADING=False`: never do it proactively.
+- The skill's own mainnet-write CONFIRM card is a second safety layer, not a replacement
+  for this rule — the rule above wins if they ever conflict.
+
 ## Tests
 
 All test files under `tests/` use `unittest.TestCase`, run through pytest:
