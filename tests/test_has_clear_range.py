@@ -32,6 +32,31 @@ def _range_candles(n=60):
     return out
 
 
+def _clear_flat_range_candles(n=60):
+    """
+    Флэт с явным swing_low и swing_high по обе стороны от текущей (последней) цены,
+    которая остаётся в середине диапазона (не на границе).
+    """
+    base = 102.0
+    out = [[i, base, base + 0.3, base - 0.3, base, 10] for i in range(n)]
+
+    low_idx = 20
+    high_idx = 40
+    for offset in range(-3, 4):
+        depth = 3 - abs(offset)
+        val = base - depth * 0.7
+        out[low_idx + offset] = [low_idx + offset, val, val + 0.3, val - 0.3, val, 10]
+    out[low_idx] = [low_idx, base - 3.0, base - 2.7, base - 3.2, base - 3.0, 10]
+
+    for offset in range(-3, 4):
+        depth = 3 - abs(offset)
+        val = base + depth * 0.7
+        out[high_idx + offset] = [high_idx + offset, val, val + 0.3, val - 0.3, val, 10]
+    out[high_idx] = [high_idx, base + 3.0, base + 3.2, base + 2.7, base + 3.0, 10]
+
+    return out
+
+
 @unittest.skipIf(pd is None or MarketRegimeDetector is None, "deps not available")
 class TestHasClearRange(unittest.TestCase):
     def test_trending_no_range(self):
@@ -45,3 +70,13 @@ class TestHasClearRange(unittest.TestCase):
         ex = FakeExchange(_range_candles())
         res = asyncio.run(det.has_clear_range("X/USDT:USDT", ex, trend_regime="TRENDING_UP"))
         self.assertFalse(res["has_range"])
+
+    def test_clear_flat_range_detected(self):
+        # Позитивный кейс: реальные swing_low/swing_high по обе стороны цены + FLAT-режим
+        # должны дать has_range=True с корректными support/resistance.
+        det = MarketRegimeDetector(exchange=None)
+        ex = FakeExchange(_clear_flat_range_candles())
+        res = asyncio.run(det.has_clear_range("X/USDT:USDT", ex, trend_regime="FLAT"))
+        self.assertTrue(res["has_range"])
+        self.assertLess(res["support"], res["current_price"])
+        self.assertLess(res["current_price"], res["resistance"])

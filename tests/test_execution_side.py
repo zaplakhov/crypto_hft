@@ -1,5 +1,7 @@
 import asyncio
+import re
 import unittest
+from unittest.mock import AsyncMock
 
 try:
     import config
@@ -9,8 +11,22 @@ except Exception:  # pragma: no cover
     ExecutionEngine = None
 
 
+class FakeEntryOptimizer:
+    """Мок оптимизатора входа: должен НЕ вызываться для range-планов."""
+
+    def __init__(self):
+        self.wait_for_pullback_entry = AsyncMock(return_value=999.0)
+
+    def calculate_entry_quality(self, ideal_price, entry_price):
+        return 1.0
+
+
 class FakeNotifier:
-    async def send_alert(self, *a, **k):
+    def __init__(self):
+        self.messages = []
+
+    async def send_alert(self, msg, *a, **k):
+        self.messages.append(msg)
         return None
 
 
@@ -87,3 +103,47 @@ class TestExecutionSide(unittest.TestCase):
         self.assertTrue(ok)
         pos = eng.paper_positions["Y/USDT:USDT"]
         self.assertGreater(pos["fill_entry"], entry_price)
+
+    def test_range_plan_bypasses_pullback_optimizer(self):
+        # Для range-плана вход должен остаться у границы диапазона (entry_price),
+        # оптимизатор отката (pullback) не должен переопределять цену входа.
+        eng = self._engine()
+        fake_optimizer = FakeEntryOptimizer()
+        eng.entry_optimizer = fake_optimizer
+        entry_price = 100.0
+        plan = {
+            "side": "sell",
+            "stop_loss": 101.0,
+            "take_profit": 95.0,
+            "risk_pct": 1.0,
+            "plan_mode": "range",
+        }
+        ok = asyncio.run(eng.execute_trade("Z/USDT:USDT", plan, current_price=entry_price, strategy="range"))
+        self.assertTrue(ok)
+        # Оптимизатор отката не должен вызываться для range-плана
+        fake_optimizer.wait_for_pullback_entry.assert_not_awaited()
+        pos = eng.paper_positions["Z/USDT:USDT"]
+        # fill_entry должен быть рассчитан от исходного entry_price (граница диапазона),
+        # а не от "оптимизированной" цены 999.0, которую вернул бы pullback-оптимизатор
+        self.assertLess(pos["fill_entry"], entry_price)
+        self.assertAlmostEqual(pos["fill_entry"], entry_price * (1 - config.SLIPPAGE_PCT / 100), places=6)
+
+    def test_sell_open_alert_has_positive_reward(self):
+        # Для валидного sell-плана (TP ниже entry) награда в алерте о входе
+        # должна быть положительной, а не отрицательной.
+        eng = self._engine()
+        plan = {
+            "side": "sell",
+            "stop_loss": 101.0,
+            "take_profit": 95.0,
+            "risk_pct": 1.0,
+            "plan_mode": "range",
+        }
+        ok = asyncio.run(eng.execute_trade("W/USDT:USDT", plan, current_price=100.0, strategy="range"))
+        self.assertTrue(ok)
+        self.assertEqual(len(eng.notifier.messages), 1)
+        msg = eng.notifier.messages[0]
+        match = re.search(r"Награда:.*?(-?\d+\.\d+)%", msg)
+        self.assertIsNotNone(match)
+        reward_pct = float(match.group(1))
+        self.assertGreater(reward_pct, 0)

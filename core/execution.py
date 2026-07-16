@@ -168,6 +168,13 @@ class ExecutionEngine:
                         f"{Fore.CYAN}⚡ Bypass pullback: экстремальный Z-Score {zscore:.2f} >= {extreme_zscore_threshold}{Style.RESET_ALL}"
                     )
 
+            # Bypass pullback для range-стратегии: вход должен быть у границы диапазона,
+            # оптимизатор отката сместил бы entry и рассинхронизировал SL/TP плана
+            if plan.get("plan_mode") == "range":
+                bypass_pullback = True
+                if config.CONSOLE_LOG:
+                    print(f"{Fore.CYAN}⚡ Bypass pullback: range-вход у границы{Style.RESET_ALL}")
+
             if self.entry_optimizer and getattr(config, "PULLBACK_ENTRY_ENABLED", True) and not bypass_pullback:
                 try:
                     ideal_price = current_price
@@ -295,7 +302,10 @@ class ExecutionEngine:
             # Расчеты риска и потенциала
             risk_pct = plan.get("risk_pct", ((fill_entry - plan["stop_loss"]) / fill_entry * 100))
             risk_amount = stake * (risk_pct / 100)
-            reward_pct = (plan["take_profit"] - fill_entry) / fill_entry * 100
+            if side == "sell":
+                reward_pct = (fill_entry - plan["take_profit"]) / fill_entry * 100
+            else:
+                reward_pct = (plan["take_profit"] - fill_entry) / fill_entry * 100
             reward_amount = stake * (reward_pct / 100)
             risk_reward_ratio = reward_pct / risk_pct if risk_pct > 0 else 0
 
