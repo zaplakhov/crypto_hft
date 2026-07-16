@@ -40,3 +40,18 @@ class TestRangePlan(unittest.TestCase):
         risk = abs(price - plan["stop_loss"])
         reward_tp1 = abs(plan["tp1"] - price)
         self.assertGreaterEqual(reward_tp1 / risk, config.RANGE_MIN_RR - 1e-6)
+
+    def test_stretched_tp1_passes_strategy_rr_check(self):
+        # Регресс: когда risk_manager растягивает TP1 ровно до risk*min_rr,
+        # пересчёт reward/risk в стратегии может дать 1.4999… из-за float.
+        # Стратегия сравнивает с допуском (min_rr - 1e-6), поэтому такой план
+        # НЕ должен отклоняться по low_rr. Проверяем инвариант плана + допуск.
+        for side, support, resistance in [("buy", 99.0, 110.0), ("sell", 90.0, 101.0)]:
+            price = 100.0
+            atr = 0.5
+            plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side=side)
+            risk = abs(price - plan["stop_loss"])
+            reward_tp1 = abs(plan["tp1"] - price)
+            rr = reward_tp1 / risk
+            # именно это условие в range_trading.analyze не должно срабатывать
+            self.assertFalse(rr < config.RANGE_MIN_RR - 1e-6, f"{side}: rr={rr} ложно режется")

@@ -207,7 +207,9 @@ class RangeTradingStrategy(BaseStrategy):
 
             rr = reward / risk
             min_rr = getattr(config, "RANGE_MIN_RR", 1.5)
-            if rr < min_rr:
+            # Допуск на float-погрешность: risk_manager растягивает TP1 ровно до risk*min_rr,
+            # а пересчёт reward/risk может дать 1.4999… и ложно отклонить пограничную сделку.
+            if rr < min_rr - 1e-6:
                 self.last_reject_reason = "low_rr"
                 return None  # Недостаточный R:R
 

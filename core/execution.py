@@ -67,8 +67,10 @@ class ExecutionEngine:
         self.entry_optimizer = EntryOptimizer(exchange) if getattr(config, "PULLBACK_ENTRY_ENABLED", True) else None
 
     def build_chart_link(self, symbol):
+        # Bybit ждёт тикер деривативов в UPPERCASE (например VANAUSDT).
+        # При lowercase биржа не находит инструмент и редиректит на дефолтный BTCUSDT.
         base = symbol.split("/")[0].replace(".", "")
-        return f"{self.chart_base}{base.lower()}usdt"
+        return f"{self.chart_base}{base.upper()}USDT"
 
     def _calc_equity(self):
         return self.paper_balance + self.locked_margin

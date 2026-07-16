@@ -261,8 +261,11 @@ ACTIVE_STRATEGY = os.getenv("ACTIVE_STRATEGY", "range")  # 'spike', 'range', 'me
 # Range Trading Strategy
 RANGE_TRADING_ENABLED = env_flag("RANGE_TRADING_ENABLED", True)  # Включить Range Trading
 RANGE_LOOKBACK = int(os.getenv("RANGE_LOOKBACK", "50"))  # Количество свечей для определения диапазона
-RANGE_MIN_WIDTH_PCT = float(os.getenv("RANGE_MIN_WIDTH_PCT", "0.5"))  # Минимальная ширина диапазона в %
-RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.1"))  # Расстояние от границы для входа в %
+RANGE_MIN_WIDTH_PCT = float(os.getenv("RANGE_MIN_WIDTH_PCT", "0.4"))  # Минимальная ширина диапазона в %
+# Окно входа у границы. Было 0.1% — цена почти никогда не попадала в такую щель
+# (главная причина not_near_boundary → 1 вход за 1ч40м). 0.4% даёт реальную зону
+# входа у края, но всё ещё не в середине диапазона.
+RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.4"))  # Расстояние от границы для входа в %
 RANGE_MIN_RR = float(os.getenv("RANGE_MIN_RR", "1.5"))  # Минимальный R:R для Range Trading
 
 # Range Trading Improvements
@@ -271,7 +274,10 @@ RANGE_TP1_PCT = float(os.getenv("RANGE_TP1_PCT", "0.5"))  # TP1 на 50% шир�
 RANGE_TP1_SIZE = float(os.getenv("RANGE_TP1_SIZE", "0.5"))  # Закрыть 50% объема на TP1
 RANGE_TP2_DIST = float(os.getenv("RANGE_TP2_DIST", "0.95"))  # TP2 на 95% ширины (отступ от границы)
 
-RANGE_USE_SFP = env_flag("RANGE_USE_SFP", True)  # Ждать ложного пробоя перед входом (Swing Failure Pattern)
+# SFP выключен по умолчанию: обязательный ложный пробой был двойной блокировкой
+# поверх «цена у границы» и резал почти все сигналы. Вход у структурной границы
+# диапазона сам по себе валидный сетап. Можно вернуть как БОНУС к размеру позиции.
+RANGE_USE_SFP = env_flag("RANGE_USE_SFP", False)  # Ждать ложного пробоя перед входом (Swing Failure Pattern)
 RANGE_SFP_LOOKBACK = int(os.getenv("RANGE_SFP_LOOKBACK", "3"))  # Сколько свечей ждать возврата цены
 
 RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут до принудительного закрытия (Time-based exit)
@@ -280,9 +286,15 @@ RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут 
 RANGE_ENTRY_OFFSET_PCT = float(
     os.getenv("RANGE_ENTRY_OFFSET_PCT", "0.05")
 )  # отступ входа внутрь диапазона от границы, %
-RANGE_MIN_SL_PCT = float(os.getenv("RANGE_MIN_SL_PCT", "0.4"))  # минимальная дистанция SL от входа, %
-RANGE_SL_ATR_MULT = float(os.getenv("RANGE_SL_ATR_MULT", "1.0"))  # множитель ATR для минимума SL
-RANGE_REQUIRE_FLAT = env_flag("RANGE_REQUIRE_FLAT", True)  # требовать FLAT-режим для входа
+# SL floor поднят 0.4→0.7%: на волатильных монетах (пример VANA, размах ~2%/день)
+# стоп в 0.4% выбивало рыночным шумом до движения в нужную сторону. 0.7% даёт
+# запас под откат, но не размывает R:R (TP1 растягивается под min_rr в risk_manager).
+RANGE_MIN_SL_PCT = float(os.getenv("RANGE_MIN_SL_PCT", "0.7"))  # минимальная дистанция SL от входа, %
+RANGE_SL_ATR_MULT = float(os.getenv("RANGE_SL_ATR_MULT", "1.2"))  # множитель ATR для минимума SL
+# FLAT-требование снято как хард-блок: нужен был FLAT одновременно на 1h И 4h —
+# в крипте это редкость, отсекало большинство. Диапазон и так проверяется
+# структурно (реальные swing-уровни с обеих сторон), этого достаточно.
+RANGE_REQUIRE_FLAT = env_flag("RANGE_REQUIRE_FLAT", False)  # требовать FLAT-режим для входа
 
 # Mean Reversion Strategy
 MEAN_REVERSION_ENABLED = env_flag("MEAN_REVERSION_ENABLED", True)  # Включить Mean Reversion
