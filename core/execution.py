@@ -227,8 +227,11 @@ class ExecutionEngine:
             # списываем баланс и блокируем под позицию, как при реальной покупке/марже
             self.paper_balance -= stake
             self.locked_margin += stake
-            # симулируем проскальзывание и фактическую цену входа
-            fill_entry = entry_price * (1 + config.SLIPPAGE_PCT / 100)
+            # симулируем проскальзывание и фактическую цену входа (направленно: шорт продаётся хуже вниз, лонг покупается хуже вверх)
+            if side == "sell":
+                fill_entry = entry_price * (1 - config.SLIPPAGE_PCT / 100)
+            else:
+                fill_entry = entry_price * (1 + config.SLIPPAGE_PCT / 100)
             qty = stake / fill_entry
             # Поддержка многоступенчатого TP
             tp1 = plan.get("tp1")
@@ -399,6 +402,13 @@ class ExecutionEngine:
         # Расчет комиссий
         fee_total = fee_open + fee_close
 
+        # Направленная разница цены: для шорта прибыльно падение цены, поэтому знак считаем от стороны позиции
+        if pos.get("side") == "sell":
+            price_diff_pct = (entry_price - current_price) / entry_price * 100
+        else:
+            price_diff_pct = (current_price - entry_price) / entry_price * 100
+        price_diff_sign = "+" if price_diff_pct >= 0 else ""
+
         # Форматирование времени
         from datetime import datetime
 
@@ -412,7 +422,7 @@ class ExecutionEngine:
             f"<b>💹 Цены</b>\n"
             f"🎯 Entry: <code>{entry_price:.6f}</code>\n"
             f"🚪 Exit: <code>{current_price:.6f}</code>\n"
-            f"📊 Разница: <b>{pnl_sign}{((current_price - entry_price) / entry_price * 100):.2f}%</b>\n"
+            f"📊 Разница: <b>{price_diff_sign}{price_diff_pct:.2f}%</b>\n"
             f"\n"
             f"<b>💰 Финансы</b>\n"
             f"💵 Размер: ${stake:.2f}\n"

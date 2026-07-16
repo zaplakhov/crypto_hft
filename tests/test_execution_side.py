@@ -55,3 +55,35 @@ class TestExecutionSide(unittest.TestCase):
         pos = {"side": "sell"}
         self.assertTrue(eng._is_tp_hit(pos, 94.0, 95.0))
         self.assertFalse(eng._is_tp_hit(pos, 96.0, 95.0))
+
+    def test_sell_entry_slippage_is_directional_downward(self):
+        # Шорт: слиппедж на входе должен ухудшать цену продажи, т.е. цена ниже entry_price
+        eng = self._engine()
+        entry_price = 100.0
+        plan = {
+            "side": "sell",
+            "stop_loss": 101.0,
+            "take_profit": 95.0,
+            "risk_pct": 1.0,
+            "plan_mode": "range",
+        }
+        ok = asyncio.run(eng.execute_trade("X/USDT:USDT", plan, current_price=entry_price, strategy="range"))
+        self.assertTrue(ok)
+        pos = eng.paper_positions["X/USDT:USDT"]
+        self.assertLess(pos["fill_entry"], entry_price)
+
+    def test_buy_entry_slippage_is_directional_upward(self):
+        # Лонг: слиппедж на входе должен ухудшать цену покупки, т.е. цена выше entry_price
+        eng = self._engine()
+        entry_price = 100.0
+        plan = {
+            "side": "buy",
+            "stop_loss": 99.0,
+            "take_profit": 105.0,
+            "risk_pct": 1.0,
+            "plan_mode": "range",
+        }
+        ok = asyncio.run(eng.execute_trade("Y/USDT:USDT", plan, current_price=entry_price, strategy="range"))
+        self.assertTrue(ok)
+        pos = eng.paper_positions["Y/USDT:USDT"]
+        self.assertGreater(pos["fill_entry"], entry_price)
