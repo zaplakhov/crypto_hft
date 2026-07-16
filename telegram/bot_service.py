@@ -206,7 +206,8 @@ class TelegramController:
             positions_list = []
             inline_buttons = []
 
-            for idx, (sym, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
+            for idx, (pid, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
+                sym = pos["symbol"]
                 stake = pos.get("stake", config.DEPOSIT_PER_TRADE)
                 entry_price = pos.get("entry", 0)
                 current_price = tickers.get(sym, {}).get("last", entry_price) if tickers else entry_price
@@ -231,7 +232,7 @@ class TelegramController:
 
                 # Формируем блок позиции
                 pos_block = (
-                    f"<b>{idx}. {pair_label}</b>\n"
+                    f"<b>{idx}. {pair_label}</b>  <code>#{pid}</code>\n"
                     f"━━━━━━━━━━━━━━━━━━\n"
                     f"💰 Сумма: <b>${stake:.2f}</b>\n"
                     f"🎯 Entry: <code>{entry_price:.6f}</code>\n"
@@ -246,7 +247,7 @@ class TelegramController:
                 # Кнопки для каждой позиции
                 inline_buttons.append(
                     [
-                        {"text": f"🚪 Закрыть {pair_label}", "callback_data": f"close_{sym}"},
+                        {"text": f"🚪 Закрыть #{pid}", "callback_data": f"closepos:{pid}"},
                         {"text": "📈 График", "url": chart_link},
                     ]
                 )
@@ -586,6 +587,19 @@ class TelegramController:
                     tickers = getattr(self.bot, "current_tickers", {})
                 await self.bot.executor.force_close_all(tickers, reason="tg_close_all")
                 await self.send("⚠️ Все позиции закрыты по команде")
+                return
+
+            if callback_data.startswith("closepos:"):
+                pid = callback_data.split(":", 1)[1]
+                if hasattr(self.bot, "exchange"):
+                    tickers = await self.bot.exchange.fetch_tickers()
+                else:
+                    tickers = getattr(self.bot, "current_tickers", {})
+                ok = await self.bot.executor.force_close_position(pid, tickers, reason="tg_close_pos")
+                if ok:
+                    await self.send(f"✅ Позиция #{pid} закрыта")
+                else:
+                    await self.send(f"❌ Позиция #{pid} не найдена или нет цены")
                 return
 
             if callback_data.startswith("close_"):
