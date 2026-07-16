@@ -117,6 +117,8 @@ class ExecutionEngine:
         # обновить балансы и позицию
         self.locked_margin = max(0.0, self.locked_margin - partial_stake)
         self.paper_balance += partial_stake + pnl_amount
+        # накапливаем реализованный PnL, чтобы он вошёл в итоговый результат сделки
+        pos["realized_pnl"] = pos.get("realized_pnl", 0.0) + pnl_amount
         pos["stake"] = stake - partial_stake
         pos["qty"] = qty - partial_qty
         # риск на остаток (не ниже 0), направленный
@@ -275,6 +277,8 @@ class ExecutionEngine:
                 "position_id": position_id,
                 "peak": entry_price,  # для трейлинга (по рыночной цене)
                 "stake": stake,
+                "initial_stake": stake,  # исходный размер для расчёта итогового PnL% по всей сделке
+                "realized_pnl": 0.0,  # накопленный PnL от частичных фиксаций (TP1/TP2)
                 "risk_amount": risk_amount_new,
                 "fill_entry": fill_entry,
                 "qty": qty,
@@ -388,8 +392,20 @@ class ExecutionEngine:
         fee_rate = getattr(config, "TRADING_FEE_RATE", getattr(config, "TAKER_FEE_RATE", 0.0))
         fee_open = stake * fee_rate
         fee_close = (qty * exit_fill) * fee_rate
-        pnl_amount = gross - fee_open - fee_close
-        pnl_percent = (pnl_amount / stake * 100) if stake else 0.0
+        # PnL остатка позиции + уже реализованный на TP1/TP2 (иначе прибыль частичных фиксаций теряется)
+        realized_pnl = pos.get("realized_pnl", 0.0)
+        pnl_amount = gross - fee_open - fee_close + realized_pnl
+        # процент считаем от исходного размера позиции — по всей сделке, а не по остатку
+        pnl_basis = pos.get("initial_stake", stake)
+        pnl_percent = (pnl_amount / pnl_basis * 100) if pnl_basis else 0.0
+        # Выход остатка по SL/трейлингу может быть плюсовым за счёт уже взятого TP1.
+        # Классификация win/loss в статистике идёт по эмодзи в result (✅/❌),
+        # поэтому приводим метку к фактическому знаку полного PnL — иначе winrate врёт.
+        if reason_tag == "sl":
+            if pnl_amount > 0:
+                result = "✅ WIN (SL trail)" if pos.get("tp1_trailing") else "✅ WIN (SL)"
+            else:
+                result = "❌ LOSS (SL)"
         # вернуть залог (освободить) + вернуть его в баланс, учесть PnL отдельно
         self.locked_margin = max(0.0, self.locked_margin - stake)
         self.paper_balance += stake + pnl_amount
@@ -522,6 +538,26 @@ class ExecutionEngine:
                         if trail_stop > pos["sl"]:
                             pos["sl"] = trail_stop
 
+            # трейлинг остатка после TP1 (range): следуем за ценой в масштабе диапазона,
+            # SL двигается только вверх (buy) / вниз (sell), не откатываясь назад
+            if pos.get("tp1_trailing") and getattr(config, "RANGE_TP1_TRAIL_ENABLED", True):
+                trail_after = getattr(config, "RANGE_TP1_TRAIL_AFTER_PCT", 0.3)
+                trail_offset = getattr(config, "RANGE_TP1_TRAIL_OFFSET_PCT", 0.15)
+                if side == "sell":
+                    pos["peak"] = min(pos.get("peak", pos["entry"]), current_price)
+                    peak_profit = ((pos["entry"] - pos["peak"]) / pos["entry"]) * 100
+                    if peak_profit >= trail_after:
+                        trail_stop = pos["peak"] * (1 + trail_offset / 100)
+                        if trail_stop < pos["sl"]:
+                            pos["sl"] = trail_stop
+                else:
+                    pos["peak"] = max(pos.get("peak", pos["entry"]), current_price)
+                    peak_profit = ((pos["peak"] - pos["entry"]) / pos["entry"]) * 100
+                    if peak_profit >= trail_after:
+                        trail_stop = pos["peak"] * (1 - trail_offset / 100)
+                        if trail_stop > pos["sl"]:
+                            pos["sl"] = trail_stop
+
             # безубыток
             if config.BREAKEVEN_AFTER_PCT > 0 and pnl_pct_live >= config.BREAKEVEN_AFTER_PCT:
                 if side == "sell" and pos["sl"] > pos["entry"]:
@@ -553,6 +589,14 @@ class ExecutionEngine:
                     else:
                         # Fallback: устанавливаем безубыток на entry_price
                         pos["sl"] = entry_price
+
+                    # Включаем трейлинг остатка: sl_after_tp1 — только стартовый якорь
+                    # (безубыток/лёгкий плюс), дальше SL следует за ценой и фиксирует
+                    # часть хода на откате вместо жёсткого выхода в ноль.
+                    if getattr(config, "RANGE_TP1_TRAIL_ENABLED", True):
+                        pos["tp1_trailing"] = True
+                        # пик считаем от текущей цены на момент TP1
+                        pos["peak"] = current_price
 
                     # Пересчитываем risk_amount для оставшейся позиции
                     remaining_stake = pos.get("stake", 0)

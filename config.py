@@ -282,6 +282,17 @@ RANGE_SFP_LOOKBACK = int(os.getenv("RANGE_SFP_LOOKBACK", "3"))  # Сколько
 
 RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут до принудительного закрытия (Time-based exit)
 
+# Трейлинг остатка после TP1 (range). Раньше после TP1 SL жёстко вставал в
+# sl_after_tp1 (≈безубыток), и любой микрооткат выбивал остаток «в ноль» → это
+# записывалось как LOSS, хотя половина уже взята в плюс на TP1. Теперь остаток
+# ведёт трейлинг-стопом за ценой и фиксирует часть хода на откате.
+# Масштаб — под короткие range-движения (десятые доли %), а не общий TRAIL_AFTER_PCT=1.5.
+RANGE_TP1_TRAIL_ENABLED = env_flag("RANGE_TP1_TRAIL_ENABLED", True)  # трейлить остаток после TP1
+RANGE_TP1_TRAIL_AFTER_PCT = float(
+    os.getenv("RANGE_TP1_TRAIL_AFTER_PCT", "0.3")
+)  # прибыль от входа, после которой трейл двигает SL, %
+RANGE_TP1_TRAIL_OFFSET_PCT = float(os.getenv("RANGE_TP1_TRAIL_OFFSET_PCT", "0.15"))  # отступ трейл-стопа от пика, %
+
 # Range Trading Rework (2026-07)
 RANGE_ENTRY_OFFSET_PCT = float(
     os.getenv("RANGE_ENTRY_OFFSET_PCT", "0.05")
