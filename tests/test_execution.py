@@ -4,13 +4,13 @@ import unittest
 
 try:
     import config
-    from main import ExecutionEngine
+    from core.execution import ExecutionEngine
 except Exception:
     ExecutionEngine = None
 
 
 class FakeNotifier:
-    async def send_alert(self, message):
+    async def send_alert(self, message, inline_keyboard=None):
         return None
 
 
@@ -90,7 +90,7 @@ class TestExecutionEngine(unittest.IsolatedAsyncioTestCase):
             "SLIPPAGE_PCT": config.SLIPPAGE_PCT,
         }
         try:
-            config.POSITION_SIZE_PCT = 0.10   # 10% cap
+            config.POSITION_SIZE_PCT = 0.10  # 10% cap
             config.RISK_PER_TRADE_PCT = 0.02  # 2% риска
             config.MAX_TOTAL_RISK_PCT = 0.10
             config.PAPER_START_BALANCE = 100.0
@@ -101,7 +101,7 @@ class TestExecutionEngine(unittest.IsolatedAsyncioTestCase):
             success = await engine.execute_trade("T/USDT:USDT", plan, current_price=100.0)
             self.assertTrue(success)
 
-            pos = engine.paper_positions["T/USDT:USDT"]
+            pos = next(iter(engine.paper_positions.values()))
             # stake capped by position size: 10% * equity = $10 (risk-based stake would be 20)
             self.assertAlmostEqual(pos["stake"], 10.0, places=2)
             self.assertAlmostEqual(engine.paper_balance, 90.0, places=2)
