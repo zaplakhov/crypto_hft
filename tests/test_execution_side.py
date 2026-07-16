@@ -56,7 +56,7 @@ class TestExecutionSide(unittest.TestCase):
         }
         ok = asyncio.run(eng.execute_trade("X/USDT:USDT", plan, current_price=100.0, strategy="range"))
         self.assertTrue(ok)
-        pos = eng.paper_positions["X/USDT:USDT"]
+        pos = next(iter(eng.paper_positions.values()))
         self.assertEqual(pos["side"], "sell")
         self.assertGreater(pos["risk_amount"], 0)
 
@@ -85,7 +85,7 @@ class TestExecutionSide(unittest.TestCase):
         }
         ok = asyncio.run(eng.execute_trade("X/USDT:USDT", plan, current_price=entry_price, strategy="range"))
         self.assertTrue(ok)
-        pos = eng.paper_positions["X/USDT:USDT"]
+        pos = next(iter(eng.paper_positions.values()))
         self.assertLess(pos["fill_entry"], entry_price)
 
     def test_buy_entry_slippage_is_directional_upward(self):
@@ -101,7 +101,7 @@ class TestExecutionSide(unittest.TestCase):
         }
         ok = asyncio.run(eng.execute_trade("Y/USDT:USDT", plan, current_price=entry_price, strategy="range"))
         self.assertTrue(ok)
-        pos = eng.paper_positions["Y/USDT:USDT"]
+        pos = next(iter(eng.paper_positions.values()))
         self.assertGreater(pos["fill_entry"], entry_price)
 
     def test_range_plan_bypasses_pullback_optimizer(self):
@@ -122,7 +122,7 @@ class TestExecutionSide(unittest.TestCase):
         self.assertTrue(ok)
         # Оптимизатор отката не должен вызываться для range-плана
         fake_optimizer.wait_for_pullback_entry.assert_not_awaited()
-        pos = eng.paper_positions["Z/USDT:USDT"]
+        pos = next(iter(eng.paper_positions.values()))
         # fill_entry должен быть рассчитан от исходного entry_price (граница диапазона),
         # а не от "оптимизированной" цены 999.0, которую вернул бы pullback-оптимизатор
         self.assertLess(pos["fill_entry"], entry_price)

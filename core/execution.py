@@ -60,6 +60,7 @@ class ExecutionEngine:
         self.notifier = notifier
         self.storage = storage
         self.paper_positions = {}
+        self._pos_seq = 0
         self.chart_base = "https://www.bybit.com/trade/usdt/"
         self.paper_balance = config.PAPER_START_BALANCE
         self.locked_margin = 0.0  # сколько забронировано под открытые бумажные позиции
@@ -253,7 +254,11 @@ class ExecutionEngine:
             if not tp1:
                 tp1 = plan.get("take_profit")
 
-            self.paper_positions[symbol] = {
+            self._pos_seq += 1
+            base = symbol.split("/")[0]
+            position_id = f"{base}-{self._pos_seq}"
+
+            self.paper_positions[position_id] = {
                 "entry": fill_entry,
                 "side": side,
                 "tp": plan.get("take_profit"),  # Основной TP (для обратной совместимости)
@@ -267,6 +272,7 @@ class ExecutionEngine:
                 "sl": plan["stop_loss"],
                 "start_time": time.time(),
                 "symbol": symbol,
+                "position_id": position_id,
                 "peak": entry_price,  # для трейлинга (по рыночной цене)
                 "stake": stake,
                 "risk_amount": risk_amount_new,
@@ -296,6 +302,7 @@ class ExecutionEngine:
                 mode="paper",
                 reason="signal_accepted",
                 strategy=strategy,
+                position_id=position_id,
             )
 
             pair_label = symbol.split(":")[0]
@@ -362,10 +369,11 @@ class ExecutionEngine:
                 print(f"{Fore.YELLOW}⚠️ Реальная торговля не активна в коде (stub){Style.RESET_ALL}")
             return False
 
-    async def _finalize_position(self, symbol, current_price, result, reason_tag):
-        pos = self.paper_positions.get(symbol)
+    async def _finalize_position(self, position_id, current_price, result, reason_tag):
+        pos = self.paper_positions.get(position_id)
         if not pos:
             return
+        symbol = pos["symbol"]
 
         stake = pos.get("stake", 0)
         fill_entry = pos.get("fill_entry", pos["entry"])
@@ -473,20 +481,21 @@ class ExecutionEngine:
             tp2_taken=tp2_taken,
             exit_reason_detail=exit_reason_detail,
             strategy=pos.get("strategy"),  # Получаем стратегию из позиции
+            position_id=position_id,
         )
 
-        del self.paper_positions[symbol]
+        del self.paper_positions[position_id]
 
     async def monitor_paper_positions(self, tickers):
         """Мониторинг открытых paper позиций."""
         if not self.paper_positions:
             return
 
-        for symbol in list(self.paper_positions.keys()):
+        for position_id in list(self.paper_positions.keys()):
+            pos = self.paper_positions[position_id]
+            symbol = pos["symbol"]
             if symbol not in tickers:
                 continue
-
-            pos = self.paper_positions[symbol]
             current_price = tickers[symbol]["last"]
             entry_price = pos.get("entry", current_price)
             pnl_pct_live = ((current_price - entry_price) / entry_price) * 100 if entry_price else 0.0
@@ -597,12 +606,12 @@ class ExecutionEngine:
             if main_tp and self._is_tp_hit(pos, current_price, main_tp):
                 # Если есть остаток позиции после TP1/TP2, закрываем его
                 if pos.get("stake", 0) > 0:
-                    await self._finalize_position(symbol, main_tp, "✅ WIN (TP)", "tp")
+                    await self._finalize_position(position_id, main_tp, "✅ WIN (TP)", "tp")
                 else:
                     # Позиция уже полностью закрыта через TP1/TP2
                     pass
             elif self._is_sl_hit(pos, current_price):
-                await self._finalize_position(symbol, current_sl, "❌ LOSS (SL)", "sl")
+                await self._finalize_position(position_id, current_sl, "❌ LOSS (SL)", "sl")
             else:
                 # Time-based exit
                 plan_mode = pos.get("plan_mode", "atr")
@@ -616,31 +625,51 @@ class ExecutionEngine:
                     if elapsed_time >= range_timeout:
                         # Проверяем, что PnL близок к нулю (не более 0.5% в любую сторону)
                         if abs(pnl_pct_live) < 0.5:
-                            await self._finalize_position(symbol, current_price, "⚠️ STALE RANGE TRADE", "range_timeout")
+                            await self._finalize_position(
+                                position_id, current_price, "⚠️ STALE RANGE TRADE", "range_timeout"
+                            )
                         # Если есть прибыль/убыток, используем общий таймаут
                         elif config.TIMEOUT_MINUTES > 0:
                             ttl = config.TIMEOUT_MINUTES * 60
                             if elapsed_time >= ttl:
-                                await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
+                                await self._finalize_position(position_id, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
                 # Общий тайм-аут для других стратегий
                 elif config.TIMEOUT_MINUTES > 0:
                     ttl = config.TIMEOUT_MINUTES * 60
                     if (now - pos["start_time"]) >= ttl:
-                        await self._finalize_position(symbol, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
+                        await self._finalize_position(position_id, current_price, "⚠️ TIMEOUT CLOSE", "timeout")
 
     async def force_close_all(self, tickers, reason="manual_close_all"):
         """Принудительно закрыть все позиции."""
-        for symbol in list(self.paper_positions.keys()):
-            price = tickers.get(symbol, {}).get("last")
+        for position_id in list(self.paper_positions.keys()):
+            pos = self.paper_positions.get(position_id)
+            if not pos:
+                continue
+            price = tickers.get(pos["symbol"], {}).get("last")
             if price:
-                await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+                await self._finalize_position(position_id, price, "⚠️ CLOSED MANUAL", reason)
 
     async def force_close_symbol(self, symbol, tickers, reason="manual_close"):
-        """Принудительно закрыть позицию по символу."""
-        if symbol not in self.paper_positions:
+        """Принудительно закрыть ВСЕ позиции по символу."""
+        closed_any = False
+        for position_id in list(self.paper_positions.keys()):
+            pos = self.paper_positions.get(position_id)
+            if not pos or pos["symbol"] != symbol:
+                continue
+            price = tickers.get(symbol, {}).get("last")
+            if not price:
+                continue
+            await self._finalize_position(position_id, price, "⚠️ CLOSED MANUAL", reason)
+            closed_any = True
+        return closed_any
+
+    async def force_close_position(self, position_id, tickers, reason="manual_close"):
+        """Принудительно закрыть одну позицию по её position_id."""
+        pos = self.paper_positions.get(position_id)
+        if not pos:
             return False
-        price = tickers.get(symbol, {}).get("last")
+        price = tickers.get(pos["symbol"], {}).get("last")
         if not price:
             return False
-        await self._finalize_position(symbol, price, "⚠️ CLOSED MANUAL", reason)
+        await self._finalize_position(position_id, price, "⚠️ CLOSED MANUAL", reason)
         return True
