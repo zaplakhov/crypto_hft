@@ -410,16 +410,23 @@ class RiskManager:
             tp1_size = getattr(config, "RANGE_TP1_SIZE", 0.5)
             tp2_dist = getattr(config, "RANGE_TP2_DIST", 0.95)
 
-            tp1 = mid_range
+            # TP1 — частичная фиксация на середине диапазона (Mid-Range).
+            # Инвариант: TP1 всегда достижим ВНУТРИ диапазона (в сторону профита,
+            # не дальше границы-цели). Растягивать TP1 за границу под min_RR нельзя —
+            # тогда частичная фиксация не срабатывает вовсе (цена бьёт границу раньше).
+            # R:R под min_RR обеспечивает основной TP (граница), а не TP1.
             if side == "buy":
                 tp2 = support + range_width * tp2_dist
-            else:
+                # tp1 = mid, но строго между entry и границей (take_profit = resistance)
+                tp1 = min(max(mid_range, price), take_profit)
+                # если вход уже около/за серединой — берём половину пути до границы
+                if tp1 <= price:
+                    tp1 = price + (take_profit - price) * 0.5
+            else:  # sell
                 tp2 = resistance - range_width * tp2_dist
-
-            # R:R по TP1: если TP1 не даёт нужный R:R — растягиваем именно TP1
-            reward_tp1 = abs(tp1 - price)
-            if risk > 0 and reward_tp1 / risk < min_rr:
-                tp1 = price + risk * min_rr if side == "buy" else price - risk * min_rr
+                tp1 = max(min(mid_range, price), take_profit)
+                if tp1 >= price:
+                    tp1 = price - (price - take_profit) * 0.5
 
             fee_buffer = 0.001
             sl_after_tp1 = price * (1 + fee_buffer) if side == "buy" else price * (1 - fee_buffer)

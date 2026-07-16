@@ -262,11 +262,11 @@ ACTIVE_STRATEGY = os.getenv("ACTIVE_STRATEGY", "range")  # 'spike', 'range', 'me
 RANGE_TRADING_ENABLED = env_flag("RANGE_TRADING_ENABLED", True)  # Включить Range Trading
 RANGE_LOOKBACK = int(os.getenv("RANGE_LOOKBACK", "50"))  # Количество свечей для определения диапазона
 RANGE_MIN_WIDTH_PCT = float(os.getenv("RANGE_MIN_WIDTH_PCT", "0.4"))  # Минимальная ширина диапазона в %
-# Окно входа у границы. Было 0.1% — цена почти никогда не попадала в такую щель
-# (главная причина not_near_boundary → 1 вход за 1ч40м). 0.4% даёт реальную зону
-# входа у края, но всё ещё не в середине диапазона.
-RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.4"))  # Расстояние от границы для входа в %
-RANGE_MIN_RR = float(os.getenv("RANGE_MIN_RR", "1.5"))  # Минимальный R:R для Range Trading
+# Окно входа у границы. 0.1% было слишком узко (not_near_boundary), 0.4% — слишком
+# широко: вход далеко от границы → до противоположной цели близко → R:R<1.
+# 0.25% — вход реально у края, чтобы до цели оставалась большая часть диапазона.
+RANGE_ENTRY_DISTANCE_PCT = float(os.getenv("RANGE_ENTRY_DISTANCE_PCT", "0.25"))  # Расстояние от границы для входа в %
+RANGE_MIN_RR = float(os.getenv("RANGE_MIN_RR", "1.2"))  # Минимальный R:R для Range Trading (по границе диапазона)
 
 # Range Trading Improvements
 RANGE_USE_PARTIAL_TP = env_flag("RANGE_USE_PARTIAL_TP", True)  # Включить частичную фиксацию (TP1/TP2)
@@ -286,11 +286,13 @@ RANGE_MAX_HOLD_TIME = int(os.getenv("RANGE_MAX_HOLD_TIME", "30"))  # Минут 
 RANGE_ENTRY_OFFSET_PCT = float(
     os.getenv("RANGE_ENTRY_OFFSET_PCT", "0.05")
 )  # отступ входа внутрь диапазона от границы, %
-# SL floor поднят 0.4→0.7%: на волатильных монетах (пример VANA, размах ~2%/день)
-# стоп в 0.4% выбивало рыночным шумом до движения в нужную сторону. 0.7% даёт
-# запас под откат, но не размывает R:R (TP1 растягивается под min_rr в risk_manager).
-RANGE_MIN_SL_PCT = float(os.getenv("RANGE_MIN_SL_PCT", "0.7"))  # минимальная дистанция SL от входа, %
-RANGE_SL_ATR_MULT = float(os.getenv("RANGE_SL_ATR_MULT", "1.2"))  # множитель ATR для минимума SL
+# SL floor 0.35%: широкий SL 0.7% давал R:R<1 (риск≈награда до границы) — главная
+# причина убыточности. Раньше это маскировалось растянутым TP1, но растяжка была
+# багом и убрана; теперь R:R честный по границе, поэтому SL сужен. Привязка к ATR
+# (mult 0.6) сохраняет более широкий стоп на волатильных монетах автоматически;
+# min_sl_pct — только пол для тихих. R:R теперь чинится геометрией, а не костылём.
+RANGE_MIN_SL_PCT = float(os.getenv("RANGE_MIN_SL_PCT", "0.35"))  # минимальная дистанция SL от входа, %
+RANGE_SL_ATR_MULT = float(os.getenv("RANGE_SL_ATR_MULT", "0.6"))  # множитель ATR для минимума SL
 # FLAT-требование снято как хард-блок: нужен был FLAT одновременно на 1h И 4h —
 # в крипте это редкость, отсекало большинство. Диапазон и так проверяется
 # структурно (реальные swing-уровни с обеих сторон), этого достаточно.

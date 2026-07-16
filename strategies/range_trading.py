@@ -197,21 +197,21 @@ class RangeTradingStrategy(BaseStrategy):
                 price=entry_price, support=support, resistance=resistance, atr=atr, side=side
             )
 
-            # Проверка минимального R:R по TP1 (достижимая цель) — risk_manager растягивает
-            # именно tp1 под min_rr, а take_profit может оставаться на полной границе диапазона
+            # Проверка минимального R:R по ОСНОВНОМУ TP (границе диапазона) — это
+            # реальная цель сделки. Раньше R:R мерился по растянутому tp1 (= risk*min_rr
+            # по построению), поэтому фильтр был бутафорским и пропускал входы с R:R≈1.0
+            # (риск ≈ награда) — отсюда убыточность. Теперь честно: reward до границы.
             risk = abs(entry_price - plan["stop_loss"])
-            reward = abs(plan.get("tp1", plan["take_profit"]) - entry_price)
+            reward = abs(plan["take_profit"] - entry_price)
             if risk <= 0:
                 self.last_reject_reason = "zero_risk"
                 return None
 
             rr = reward / risk
-            min_rr = getattr(config, "RANGE_MIN_RR", 1.5)
-            # Допуск на float-погрешность: risk_manager растягивает TP1 ровно до risk*min_rr,
-            # а пересчёт reward/risk может дать 1.4999… и ложно отклонить пограничную сделку.
+            min_rr = getattr(config, "RANGE_MIN_RR", 1.2)
             if rr < min_rr - 1e-6:
                 self.last_reject_reason = "low_rr"
-                return None  # Недостаточный R:R
+                return None  # Недостаточный R:R до границы
 
             # Применяем фильтры через SignalProcessor (если доступен)
             # Для range trading используем более мягкие фильтры

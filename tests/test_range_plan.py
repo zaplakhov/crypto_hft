@@ -31,27 +31,51 @@ class TestRangePlan(unittest.TestCase):
         self.assertGreaterEqual(plan["stop_loss"], price + min_dist - 1e-9)
         self.assertEqual(plan["side"], "sell")
 
-    def test_rr_checked_on_tp1(self):
+    def test_tp1_always_inside_range_buy(self):
+        # Ключевой инвариант: TP1 (частичная фиксация) должен быть достижим
+        # ВНУТРИ диапазона, а не растянут за границу. Раньше при входе близко
+        # к mid_range TP1 растягивался под min_RR и улетал выше resistance —
+        # частичная фиксация не срабатывала ни разу.
         price = 100.0
         support = 99.0
         resistance = 110.0
         atr = 0.5
         plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side="buy")
-        risk = abs(price - plan["stop_loss"])
-        reward_tp1 = abs(plan["tp1"] - price)
-        self.assertGreaterEqual(reward_tp1 / risk, config.RANGE_MIN_RR - 1e-6)
+        # TP1 в сторону профита и не дальше границы
+        self.assertGreater(plan["tp1"], price)
+        self.assertLessEqual(plan["tp1"], resistance + 1e-9)
+        # TP1 не дальше основного TP (границы)
+        self.assertLessEqual(plan["tp1"], plan["take_profit"] + 1e-9)
 
-    def test_stretched_tp1_passes_strategy_rr_check(self):
-        # Регресс: когда risk_manager растягивает TP1 ровно до risk*min_rr,
-        # пересчёт reward/risk в стратегии может дать 1.4999… из-за float.
-        # Стратегия сравнивает с допуском (min_rr - 1e-6), поэтому такой план
-        # НЕ должен отклоняться по low_rr. Проверяем инвариант плана + допуск.
-        for side, support, resistance in [("buy", 99.0, 110.0), ("sell", 90.0, 101.0)]:
-            price = 100.0
-            atr = 0.5
-            plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side=side)
-            risk = abs(price - plan["stop_loss"])
-            reward_tp1 = abs(plan["tp1"] - price)
-            rr = reward_tp1 / risk
-            # именно это условие в range_trading.analyze не должно срабатывать
-            self.assertFalse(rr < config.RANGE_MIN_RR - 1e-6, f"{side}: rr={rr} ложно режется")
+    def test_tp1_always_inside_range_sell(self):
+        price = 100.0
+        support = 90.0
+        resistance = 101.0
+        atr = 0.5
+        plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side="sell")
+        self.assertLess(plan["tp1"], price)
+        self.assertGreaterEqual(plan["tp1"], support - 1e-9)
+        self.assertGreaterEqual(plan["tp1"], plan["take_profit"] - 1e-9)
+
+    def test_tp1_near_mid_when_entry_far_from_boundary(self):
+        # Вход у самой границы: TP1 должен быть около mid_range (частичная
+        # фиксация на середине), а не у противоположной границы.
+        price = 99.2  # у поддержки 99.0
+        support = 99.0
+        resistance = 110.0
+        atr = 0.2
+        plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side="buy")
+        mid = (support + resistance) / 2
+        self.assertAlmostEqual(plan["tp1"], mid, delta=0.05)
+
+    def test_tp1_not_behind_entry_when_entry_past_mid(self):
+        # Вход УЖЕ за серединой (близко к границе-цели): TP1=mid оказался бы
+        # "позади" цены. Тогда TP1 должен сместиться в сторону профита,
+        # а не остаться на mid и не сработать сразу.
+        price = 108.0  # выше mid=104.5, близко к resistance=110
+        support = 99.0
+        resistance = 110.0
+        atr = 0.3
+        plan = RiskManager.calculate_range_plan(price, support, resistance, atr, side="buy")
+        self.assertGreater(plan["tp1"], price)
+        self.assertLessEqual(plan["tp1"], resistance + 1e-9)
