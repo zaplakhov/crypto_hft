@@ -5,11 +5,10 @@ import os
 import sys
 from dataclasses import dataclass
 from itertools import product
-from typing import List, Dict, Any, Iterable
-
-import numpy as np
-import pandas as pd
 from pathlib import Path
+from typing import Any, Dict, Iterable, List
+
+import pandas as pd
 
 # allow imports from repo root
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,8 +54,13 @@ def simulate_symbol(engine: ExecutionEngine, symbol: str, df: pd.DataFrame) -> D
     class StorageStub:
         def __init__(self):
             self.closes = []
-        def log_signal(self, *a, **k): return None
-        def log_trade_open(self, *a, **k): return None
+
+        def log_signal(self, *a, **k):
+            return None
+
+        def log_trade_open(self, *a, **k):
+            return None
+
         def log_trade_close(self, **kwargs):
             self.closes.append(kwargs)
 
@@ -82,7 +86,9 @@ def simulate_symbol(engine: ExecutionEngine, symbol: str, df: pd.DataFrame) -> D
         plan = RiskManager.calculate_trade_plan(price, atr)
 
         class Dummy:
-            async def send_alert(self, *args, **kwargs): return None
+            async def send_alert(self, *args, **kwargs):
+                return None
+
         engine.notifier = Dummy()
         engine.storage = storage_stub
 
@@ -97,7 +103,10 @@ def simulate_symbol(engine: ExecutionEngine, symbol: str, df: pd.DataFrame) -> D
             for j in range(i + 1, len(df)):
                 cur_price = df["close"].iloc[j]
                 # patch time
-                pos = engine.paper_positions.get(symbol)
+                pos = next(
+                    (p for p in engine.paper_positions.values() if p["symbol"] == symbol),
+                    None,
+                )
                 if not pos:
                     break
                 pos["start_time"] = start_time.timestamp()
@@ -105,13 +114,20 @@ def simulate_symbol(engine: ExecutionEngine, symbol: str, df: pd.DataFrame) -> D
                 tickers = {symbol: {"last": cur_price}}
                 await engine.monitor_paper_positions(tickers)
                 equity_curve.append(engine.paper_balance + engine.locked_margin)
-                if symbol not in engine.paper_positions:
+                if not any(p["symbol"] == symbol for p in engine.paper_positions.values()):
                     break
                 if ttl > 0 and (df["time"].iloc[j] - start_time).total_seconds() >= ttl:
-                    await engine._finalize_position(symbol, cur_price, "⚠️ TIMEOUT CLOSE", "timeout")
+                    pid_to_close = next(
+                        (k for k, p in engine.paper_positions.items() if p["symbol"] == symbol),
+                        None,
+                    )
+                    if pid_to_close is not None:
+                        await engine._finalize_position(pid_to_close, cur_price, "⚠️ TIMEOUT CLOSE", "timeout")
                     equity_curve.append(engine.paper_balance + engine.locked_margin)
                     break
+
         import asyncio
+
         asyncio.run(open_and_monitor())
 
     equity = engine.paper_balance + engine.locked_margin
@@ -168,15 +184,19 @@ def grid_search(dfs: Dict[str, pd.DataFrame], grid: Dict[str, Iterable]) -> List
                 agg["max_dd"] = max(agg["max_dd"], res["max_drawdown_pct"])
             total = agg["trades"]
             winrate = (agg["wins"] / total * 100) if total else 0.0
-            results.append({
-                "params": combo,
-                "total_equity": agg["equity"],
-                "winrate": winrate,
-                "trades": agg["trades"],
-                "max_drawdown_pct": agg["max_dd"],
-                "per_symbol": per_sym,
-            })
-            print(f"[{idx}/{len(combos)}] equity={agg['equity']:.2f} winrate={winrate:.1f}% trades={total} dd={agg['max_dd']:.2f}% params={combo}")
+            results.append(
+                {
+                    "params": combo,
+                    "total_equity": agg["equity"],
+                    "winrate": winrate,
+                    "trades": agg["trades"],
+                    "max_drawdown_pct": agg["max_dd"],
+                    "per_symbol": per_sym,
+                }
+            )
+            print(
+                f"[{idx}/{len(combos)}] equity={agg['equity']:.2f} winrate={winrate:.1f}% trades={total} dd={agg['max_dd']:.2f}% params={combo}"
+            )
         finally:
             restore_params(backup)
     results.sort(key=lambda x: (-x["total_equity"], x["max_drawdown_pct"]))
@@ -222,7 +242,9 @@ def main():
             engine = ExecutionEngine(exchange=None, notifier=None, storage=None)
             res = simulate_symbol(engine, sym, df)
             results[sym] = res
-            print(f"{sym}: balance={res['balance']:.2f}, equity={res['equity']:.2f}, open={res['open_positions']} trades={res['trades']} winrate={res['winrate']:.1f}% dd={res['max_drawdown_pct']:.2f}%")
+            print(
+                f"{sym}: balance={res['balance']:.2f}, equity={res['equity']:.2f}, open={res['open_positions']} trades={res['trades']} winrate={res['winrate']:.1f}% dd={res['max_drawdown_pct']:.2f}%"
+            )
 
         with open(args.report, "w") as f:
             json.dump(results, f, indent=2)
