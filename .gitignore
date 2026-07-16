@@ -28,3 +28,4 @@ data/*.json
 
 # OS files
 .DS_Store
+bot.pid

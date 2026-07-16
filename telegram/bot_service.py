@@ -1,18 +1,21 @@
 """
 Telegram Bot Service - уведомления и управление через Telegram.
 """
+
 import asyncio
-import aiohttp
-import config
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
+
+import aiohttp
 from colorama import Fore, Style
+
+import config
 from core.logger import print
 
 
 class TelegramNotifier:
     """Отправка уведомлений в Telegram."""
-    
+
     def __init__(self):
         self.token = config.TG_BOT_TOKEN
         self.chat_id = config.TG_CHAT_ID
@@ -20,19 +23,14 @@ class TelegramNotifier:
 
     async def send_alert(self, message, inline_keyboard=None):
         """Отправить алерт в Telegram."""
-        if not self.token: 
+        if not self.token:
             return
-        payload = {
-            'chat_id': self.chat_id,
-            'text': message,
-            'parse_mode': 'HTML',
-            'disable_web_page_preview': True
-        }
+        payload = {"chat_id": self.chat_id, "text": message, "parse_mode": "HTML", "disable_web_page_preview": True}
         if inline_keyboard:
-            payload['reply_markup'] = {'inline_keyboard': inline_keyboard}
+            payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.post(f"{self.base_url}/sendMessage", json=payload) as response:
+                async with session.post(f"{self.base_url}/sendMessage", json=payload):
                     pass
         except Exception:
             pass
@@ -43,7 +41,7 @@ class TelegramController:
     Простейший контроллер через Telegram (long polling без сторонних библиотек).
     Команды: /start /stop /status /positions /close <symbol> /close_all /help /stats
     """
-    
+
     def __init__(self, bot):
         self.bot = bot
         self.token = config.TG_BOT_TOKEN
@@ -54,14 +52,9 @@ class TelegramController:
 
     async def send(self, text, keyboard=False, inline_keyboard=None):
         """Отправить сообщение в Telegram."""
-        if not self.token or not self.chat_id: 
+        if not self.token or not self.chat_id:
             return
-        payload = {
-            "chat_id": self.chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True
-        }
+        payload = {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
         if inline_keyboard:
             payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
         elif keyboard:
@@ -71,7 +64,7 @@ class TelegramController:
                     ["/status", "/positions"],
                     ["/stats", "/help"],
                 ],
-                "resize_keyboard": True
+                "resize_keyboard": True,
             }
         try:
             async with self.session.post(f"{self.base_url}/sendMessage", json=payload) as resp:
@@ -80,7 +73,7 @@ class TelegramController:
         except Exception as e:
             if config.CONSOLE_LOG:
                 print(f"{Fore.YELLOW}⚠️ TG send exception: {e}{Style.RESET_ALL}")
-    
+
     def _format_duration(self, seconds):
         """Форматировать длительность в читаемый вид."""
         if seconds < 60:
@@ -91,13 +84,13 @@ class TelegramController:
             hours = int(seconds // 3600)
             minutes = int((seconds % 3600) // 60)
             return f"{hours}ч {minutes}м"
-    
+
     def _format_time(self, timestamp):
         """Форматировать время открытия позиции."""
         dt = datetime.fromtimestamp(timestamp)
         now = datetime.now()
         diff = now - dt
-        
+
         if diff.days > 0:
             return dt.strftime("%d.%m %H:%M")
         elif diff.seconds < 3600:
@@ -120,51 +113,51 @@ class TelegramController:
             # Статус работы
             status_emoji = "⏸" if self.bot.paused else "✅"
             status_text = "Пауза" if self.bot.paused else "Активен"
-            
+
             # Режим работы
-            mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
+            mode = "WebSocket" if getattr(self.bot, "use_websocket", False) else "REST"
             mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
-            
+
             # Активная стратегия
             active_strategy = "range"
-            if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+            if hasattr(self.bot, "strategy_router") and self.bot.strategy_router:
                 active_strategy = self.bot.strategy_router.get_active_strategy_name()
             strategy_names = {
-                'spike': '⚡ Spike',
-                'range': '📊 Range Trading',
-                'mean_reversion': '🔄 Mean Reversion',
-                'micro_trend': '📈 Micro-Trend'
+                "spike": "⚡ Spike",
+                "range": "📊 Range Trading",
+                "mean_reversion": "🔄 Mean Reversion",
+                "micro_trend": "📈 Micro-Trend",
             }
             strategy_display = strategy_names.get(active_strategy, active_strategy)
-            
+
             # Информация о балансе и позициях
             if config.PAPER_TRADING:
                 free_balance = self.bot.executor.paper_balance
-                locked_margin = getattr(self.bot.executor, 'locked_margin', 0.0)
+                locked_margin = getattr(self.bot.executor, "locked_margin", 0.0)
                 equity = free_balance + locked_margin
                 open_positions = len(self.bot.executor.paper_positions)
-                
+
                 # Расчет общего PnL открытых позиций
                 total_unrealized_pnl = 0.0
                 try:
-                    if hasattr(self.bot, 'exchange'):
+                    if hasattr(self.bot, "exchange"):
                         tickers = await self.bot.exchange.fetch_tickers()
                     else:
-                        tickers = getattr(self.bot, 'current_tickers', {})
-                    
+                        tickers = getattr(self.bot, "current_tickers", {})
+
                     for sym, pos in self.bot.executor.paper_positions.items():
-                        entry_price = pos.get('entry', 0)
-                        current_price = tickers.get(sym, {}).get('last', entry_price) if tickers else entry_price
-                        stake = pos.get('stake', 0)
+                        entry_price = pos.get("entry", 0)
+                        current_price = tickers.get(sym, {}).get("last", entry_price) if tickers else entry_price
+                        stake = pos.get("stake", 0)
                         if entry_price > 0:
-                            pnl_pct = ((current_price - entry_price) / entry_price * 100)
+                            pnl_pct = (current_price - entry_price) / entry_price * 100
                             total_unrealized_pnl += stake * (pnl_pct / 100)
                 except Exception:
                     pass
-                
+
                 pnl_emoji = "🟢" if total_unrealized_pnl >= 0 else "🔴"
                 pnl_sign = "+" if total_unrealized_pnl >= 0 else ""
-                
+
                 msg = (
                     f"<b>📊 Статус бота</b>\n"
                     f"━━━━━━━━━━━━━━━━━━\n"
@@ -192,50 +185,50 @@ class TelegramController:
                     f"💰 <b>Режим:</b> REAL TRADING\n"
                     f"📊 Открыто позиций: <b>{len(self.bot.executor.paper_positions)}</b>"
                 )
-            
+
             await self.send(msg, keyboard=True)
             return
         if low == "/positions":
             if not self.bot.executor.paper_positions:
                 await self.send("📭 Позиции отсутствуют")
                 return
-            
+
             # Получаем текущие цены для расчета PnL
             try:
-                if hasattr(self.bot, 'exchange'):
+                if hasattr(self.bot, "exchange"):
                     tickers = await self.bot.exchange.fetch_tickers()
                 else:
-                    tickers = getattr(self.bot, 'current_tickers', {})
+                    tickers = getattr(self.bot, "current_tickers", {})
             except Exception:
                 tickers = {}
-            
+
             # Формируем сообщения с inline кнопками
             positions_list = []
             inline_buttons = []
-            
+
             for idx, (sym, pos) in enumerate(self.bot.executor.paper_positions.items(), start=1):
-                stake = pos.get('stake', config.DEPOSIT_PER_TRADE)
-                entry_price = pos.get('entry', 0)
-                current_price = tickers.get(sym, {}).get('last', entry_price) if tickers else entry_price
-                
+                stake = pos.get("stake", config.DEPOSIT_PER_TRADE)
+                entry_price = pos.get("entry", 0)
+                current_price = tickers.get(sym, {}).get("last", entry_price) if tickers else entry_price
+
                 # Расчет PnL
                 pnl_pct = ((current_price - entry_price) / entry_price * 100) if entry_price > 0 else 0.0
                 pnl_amount = stake * (pnl_pct / 100)
-                
+
                 # Форматирование PnL с цветом
                 pnl_emoji = "🟢" if pnl_pct >= 0 else "🔴"
                 pnl_sign = "+" if pnl_pct >= 0 else ""
-                
+
                 # Время открытия
-                start_time = pos.get('start_time', time.time())
+                start_time = pos.get("start_time", time.time())
                 duration = time.time() - start_time
                 time_str = self._format_time(start_time)
                 duration_str = self._format_duration(duration)
-                
+
                 # Ссылка на график
                 chart_link = self.bot.executor.build_chart_link(sym)
-                pair_label = sym.split(':')[0]
-                
+                pair_label = sym.split(":")[0]
+
                 # Формируем блок позиции
                 pos_block = (
                     f"<b>{idx}. {pair_label}</b>\n"
@@ -249,37 +242,33 @@ class TelegramController:
                     f"⏰ Открыта: {time_str} ({duration_str})"
                 )
                 positions_list.append(pos_block)
-                
+
                 # Кнопки для каждой позиции
-                inline_buttons.append([
-                    {
-                        "text": f"🚪 Закрыть {pair_label}",
-                        "callback_data": f"close_{sym}"
-                    },
-                    {
-                        "text": "📈 График",
-                        "url": chart_link
-                    }
-                ])
-            
+                inline_buttons.append(
+                    [
+                        {"text": f"🚪 Закрыть {pair_label}", "callback_data": f"close_{sym}"},
+                        {"text": "📈 График", "url": chart_link},
+                    ]
+                )
+
             # Добавляем кнопку закрыть все в конце
             if len(inline_buttons) > 0:
-                inline_buttons.append([
-                    {
-                        "text": "⚠️ Закрыть все позиции",
-                        "callback_data": "close_all"
-                    }
-                ])
-            
-            msg = "📂 <b>Открытые позиции</b> (" + str(len(self.bot.executor.paper_positions)) + ")\n\n" + "\n\n".join(positions_list)
+                inline_buttons.append([{"text": "⚠️ Закрыть все позиции", "callback_data": "close_all"}])
+
+            msg = (
+                "📂 <b>Открытые позиции</b> ("
+                + str(len(self.bot.executor.paper_positions))
+                + ")\n\n"
+                + "\n\n".join(positions_list)
+            )
             await self.send(msg, inline_keyboard=inline_buttons)
             return
         if low.startswith("/close_all"):
             # Получаем тикеры через exchange или из кеша бота
-            if hasattr(self.bot, 'exchange'):
+            if hasattr(self.bot, "exchange"):
                 tickers = await self.bot.exchange.fetch_tickers()
             else:
-                tickers = getattr(self.bot, 'current_tickers', {})
+                tickers = getattr(self.bot, "current_tickers", {})
             await self.bot.executor.force_close_all(tickers, reason="tg_close_all")
             await self.send("⚠️ Все позиции закрыты по команде")
             return
@@ -289,10 +278,10 @@ class TelegramController:
                 await self.send("Формат: /close SYMBOL (пример: /close btc/usdt:usdt)")
                 return
             target = parts[1].upper()
-            if hasattr(self.bot, 'exchange'):
+            if hasattr(self.bot, "exchange"):
                 tickers = await self.bot.exchange.fetch_tickers()
             else:
-                tickers = getattr(self.bot, 'current_tickers', {})
+                tickers = getattr(self.bot, "current_tickers", {})
             ok = await self.bot.executor.force_close_symbol(target, tickers, reason="tg_close_one")
             await self.send("Закрытие запрошено" if ok else "Позиция не найдена или нет цены")
             return
@@ -300,24 +289,24 @@ class TelegramController:
             parts = low.split()
             if len(parts) == 1:
                 # Показать список доступных стратегий
-                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                if hasattr(self.bot, "strategy_router") and self.bot.strategy_router:
                     available = self.bot.strategy_router.get_available_strategies()
                     active = self.bot.strategy_router.get_active_strategy_name()
-                    
+
                     strategy_names = {
-                        'spike': '⚡ Spike (всплески объема)',
-                        'range': '📊 Range Trading (торговля в диапазоне)',
-                        'mean_reversion': '🔄 Mean Reversion (откат к среднему)',
-                        'micro_trend': '📈 Micro-Trend (микро-тренды)'
+                        "spike": "⚡ Spike (всплески объема)",
+                        "range": "📊 Range Trading (торговля в диапазоне)",
+                        "mean_reversion": "🔄 Mean Reversion (откат к среднему)",
+                        "micro_trend": "📈 Micro-Trend (микро-тренды)",
                     }
-                    
+
                     msg = "<b>🎯 Доступные стратегии</b>\n━━━━━━━━━━━━━━━━━━\n"
                     for name, enabled in available.items():
                         status = "✅" if enabled else "❌"
                         display_name = strategy_names.get(name, name)
                         active_mark = " 👈 <b>АКТИВНА</b>" if name == active else ""
                         msg += f"{status} {display_name}{active_mark}\n"
-                    
+
                     msg += "\n💡 Используйте: <code>/strategy NAME</code> для переключения"
                     msg += "\n\n📝 Доступные названия: <code>spike</code>, <code>range</code>, <code>mean_reversion</code>, <code>micro_trend</code>"
                     await self.send(msg)
@@ -327,30 +316,32 @@ class TelegramController:
             else:
                 # Переключить стратегию
                 strategy_name = parts[1].lower()
-                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                if hasattr(self.bot, "strategy_router") and self.bot.strategy_router:
                     # Проверяем открытые сделки
                     open_positions = self.bot.executor.paper_positions
                     if open_positions:
                         await self.send("⚠️ <b>Закройте все сделки, остановите бота и переключите стратегию</b>")
                         return
-                    
+
                     # Переключаем стратегию с проверкой и обнулением статистики
                     success, error_msg = self.bot.strategy_router.set_active_strategy(
-                        strategy_name, 
-                        executor=self.bot.executor,
-                        storage=self.bot.storage
+                        strategy_name, executor=self.bot.executor, storage=self.bot.storage
                     )
                     if success:
                         strategy_names = {
-                            'spike': '⚡ Spike',
-                            'range': '📊 Range Trading',
-                            'mean_reversion': '🔄 Mean Reversion',
-                            'micro_trend': '📈 Micro-Trend'
+                            "spike": "⚡ Spike",
+                            "range": "📊 Range Trading",
+                            "mean_reversion": "🔄 Mean Reversion",
+                            "micro_trend": "📈 Micro-Trend",
                         }
                         display_name = strategy_names.get(strategy_name, strategy_name)
-                        await self.send(f"✅ Стратегия переключена на: <b>{display_name}</b>\n📊 Статистика и баланс обнулены")
+                        await self.send(
+                            f"✅ Стратегия переключена на: <b>{display_name}</b>\n📊 Статистика и баланс обнулены"
+                        )
                     else:
-                        await self.send(f"❌ {error_msg or 'Не удалось переключить стратегию. Проверьте имя или что стратегия включена.'}")
+                        await self.send(
+                            f"❌ {error_msg or 'Не удалось переключить стратегию. Проверьте имя или что стратегия включена.'}"
+                        )
                 else:
                     await self.send("⚠️ Strategy Router не инициализирован")
                 return
@@ -375,20 +366,29 @@ class TelegramController:
             try:
                 # Получаем статистику по текущей стратегии
                 current_strategy = None
-                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                if hasattr(self.bot, "strategy_router") and self.bot.strategy_router:
                     current_strategy = self.bot.strategy_router.get_active_strategy_name()
-                
-                stats = self.bot.storage.get_stats(strategy=current_strategy if config.PAPER_TRADING else None)
+
+                # since=session_start — статистика только текущей сессии ("чистый лист" после рестарта)
+                session_start = getattr(self.bot, "session_start", None)
+                stats = self.bot.storage.get_stats(
+                    strategy=current_strategy if config.PAPER_TRADING else None,
+                    since=session_start,
+                )
                 sigs = stats.get("signals", {})
-                trades = stats.get("trades", {})
                 avg = stats.get("avg_pnl", 0.0)
-                open_cnt = stats.get("open_positions", 0)
+                # Открытые позиции берём из памяти executor, а не из БД —
+                # так исключаем "фантомные" открытые сделки-сироты из статистики.
+                if config.PAPER_TRADING and hasattr(self.bot, "executor"):
+                    open_cnt = len(getattr(self.bot.executor, "paper_positions", {}))
+                else:
+                    open_cnt = stats.get("open_positions", 0)
                 winrate = stats.get("winrate", 0.0)
                 wins = stats.get("wins", 0)
                 losses = stats.get("losses", 0)
                 total_trades = wins + losses
                 health = self.bot.storage.get_health()
-                
+
                 # Форматирование времени heartbeat
                 hb_age = health.get("age_sec")
                 if hb_age is not None:
@@ -402,27 +402,27 @@ class TelegramController:
                 else:
                     hb_str = "n/a"
                     hb_status = "🔴"
-                
+
                 # Режим работы
-                mode = "WebSocket" if getattr(self.bot, 'use_websocket', False) else "REST"
+                mode = "WebSocket" if getattr(self.bot, "use_websocket", False) else "REST"
                 mode_emoji = "⚡" if mode == "WebSocket" else "🔄"
-                
+
                 # Статистика сигналов
-                accepted = sigs.get('accepted', 0)
-                rejected = sigs.get('rejected', 0)
+                accepted = sigs.get("accepted", 0)
+                rejected = sigs.get("rejected", 0)
                 total_signals = accepted + rejected
                 accept_rate = (accepted / total_signals * 100) if total_signals > 0 else 0.0
-                
+
                 # Статистика сделок
                 winrate_emoji = "🟢" if winrate >= 50 else "🟡" if winrate >= 30 else "🔴"
                 avg_emoji = "🟢" if avg >= 0 else "🔴"
                 avg_sign = "+" if avg >= 0 else ""
-                
+
                 # Баланс (если paper trading)
                 bal_section = ""
                 if config.PAPER_TRADING:
                     free_balance = self.bot.executor.paper_balance
-                    locked_margin = getattr(self.bot.executor, 'locked_margin', 0.0)
+                    locked_margin = getattr(self.bot.executor, "locked_margin", 0.0)
                     equity = free_balance + locked_margin
                     bal_section = (
                         f"\n<b>💰 Баланс (Paper)</b>\n"
@@ -430,52 +430,51 @@ class TelegramController:
                         f"🔒 Заблокировано: <b>${locked_margin:.2f}</b>\n"
                         f"📈 Equity: <b>${equity:.2f}</b>\n"
                     )
-                
+
                 # WebSocket метрики (если доступны)
                 ws_section = ""
-                if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
-                    latency = getattr(self.bot.websocket_client, 'last_latency_ms', None)
+                if hasattr(self.bot, "websocket_client") and self.bot.websocket_client:
+                    latency = getattr(self.bot.websocket_client, "last_latency_ms", None)
                     if latency is not None:
                         latency_emoji = "🟢" if latency < 50 else "🟡" if latency < 100 else "🔴"
-                        ws_section = (
-                            f"\n<b>⚡ WebSocket</b>\n"
-                            f"{latency_emoji} Latency: <b>{latency:.1f}ms</b>\n"
-                        )
-                
+                        ws_section = f"\n<b>⚡ WebSocket</b>\n{latency_emoji} Latency: <b>{latency:.1f}ms</b>\n"
+
                 # Z-Score метрики (если доступны)
                 zscore_section = ""
-                if hasattr(self.bot, 'volume_spike_detector') and self.bot.volume_spike_detector:
+                if hasattr(self.bot, "volume_spike_detector") and self.bot.volume_spike_detector:
                     # Получаем все символы из текущих подписок WebSocket (если доступен)
                     all_zscores = {}
                     symbols_to_check = []
-                    
+
                     # Приоритет: символы из текущих подписок WebSocket
-                    if hasattr(self.bot, 'websocket_client') and self.bot.websocket_client:
-                        symbols_to_check = list(getattr(self.bot.websocket_client, 'symbols', []))
+                    if hasattr(self.bot, "websocket_client") and self.bot.websocket_client:
+                        symbols_to_check = list(getattr(self.bot.websocket_client, "symbols", []))
                         # Отладочное логирование (только если CONSOLE_LOG включен)
                         if config.CONSOLE_LOG:
                             if symbols_to_check:
-                                print(f"{Fore.CYAN}📋 /stats: найдено {len(symbols_to_check)} символов в websocket_client.symbols: {[s.split(':')[0] for s in symbols_to_check[:5]]}{'...' if len(symbols_to_check) > 5 else ''}{Style.RESET_ALL}")
+                                print(
+                                    f"{Fore.CYAN}📋 /stats: найдено {len(symbols_to_check)} символов в websocket_client.symbols: {[s.split(':')[0] for s in symbols_to_check[:5]]}{'...' if len(symbols_to_check) > 5 else ''}{Style.RESET_ALL}"
+                                )
                             else:
                                 print(f"{Fore.YELLOW}⚠️ /stats: websocket_client.symbols пуст!{Style.RESET_ALL}")
-                    
+
                     # Fallback: символы из sliding_window
-                    if not symbols_to_check and hasattr(self.bot, 'sliding_window') and self.bot.sliding_window:
+                    if not symbols_to_check and hasattr(self.bot, "sliding_window") and self.bot.sliding_window:
                         current_time = time.time()
                         all_volumes = self.bot.sliding_window.get_all_volumes(current_time)
                         symbols_to_check = list(all_volumes.keys())
-                    
+
                     # Получаем Z-Score для всех символов
                     for symbol in symbols_to_check:
                         zscore = self.bot.volume_spike_detector.get_zscore(symbol)
                         # Включаем все символы, даже если Z-Score еще не рассчитан (показываем 0.00)
                         all_zscores[symbol] = zscore if zscore is not None else 0.0
-                    
+
                     # Если нет символов из подписок, используем current_zscores как fallback
                     if not all_zscores:
-                        zscores = getattr(self.bot.volume_spike_detector, 'current_zscores', {})
+                        zscores = getattr(self.bot.volume_spike_detector, "current_zscores", {})
                         all_zscores = {sym: (zscore if zscore is not None else 0.0) for sym, zscore in zscores.items()}
-                    
+
                     if all_zscores:
                         zscore_lines = []
                         # Сортируем по убыванию Z-Score (по модулю для отрицательных) и берем топ-5
@@ -493,23 +492,20 @@ class TelegramController:
                             # Динамический заголовок с реальным количеством
                             count = len(zscore_lines)
                             top_label = f"топ-{count}" if count < 5 else "топ-5"
-                            zscore_section = (
-                                f"\n<b>📊 Z-Score ({top_label})</b>\n"
-                                + "\n".join(zscore_lines) + "\n"
-                            )
-                
+                            zscore_section = f"\n<b>📊 Z-Score ({top_label})</b>\n" + "\n".join(zscore_lines) + "\n"
+
                 # Информация о стратегии (если paper trading)
                 strategy_section = ""
                 if config.PAPER_TRADING and current_strategy:
                     strategy_names = {
-                        'spike': '⚡ Spike',
-                        'range': '📊 Range Trading',
-                        'mean_reversion': '🔄 Mean Reversion',
-                        'micro_trend': '📈 Micro-Trend'
+                        "spike": "⚡ Spike",
+                        "range": "📊 Range Trading",
+                        "mean_reversion": "🔄 Mean Reversion",
+                        "micro_trend": "📈 Micro-Trend",
                     }
                     strategy_display = strategy_names.get(current_strategy, current_strategy)
                     strategy_section = f"🎯 <b>Стратегия:</b> {strategy_display}\n"
-                
+
                 # Формируем сообщение
                 msg = (
                     f"<b>📈 Статистика</b>\n"
@@ -535,7 +531,7 @@ class TelegramController:
                     f"{ws_section}"
                     f"{zscore_section}"
                 )
-                
+
                 await self.send(msg)
             except Exception as e:
                 if config.CONSOLE_LOG:
@@ -552,25 +548,25 @@ class TelegramController:
             if open_positions:
                 await self.send("⚠️ <b>Закройте все сделки перед очисткой статистики</b>")
                 return
-            
+
             # Очищаем статистику и баланс
             try:
                 # Получаем текущую стратегию
                 current_strategy = None
-                if hasattr(self.bot, 'strategy_router') and self.bot.strategy_router:
+                if hasattr(self.bot, "strategy_router") and self.bot.strategy_router:
                     current_strategy = self.bot.strategy_router.get_active_strategy_name()
-                
+
                 # Очищаем статистику текущей стратегии
                 if current_strategy:
                     self.bot.storage.reset_stats_by_strategy(current_strategy)
                 else:
                     self.bot.storage.reset_stats()
-                
+
                 # Обнуляем баланс
                 if config.PAPER_TRADING:
                     self.bot.executor.paper_balance = config.PAPER_START_BALANCE
                     self.bot.executor.locked_margin = 0.0
-                
+
                 await self.send("✅ <b>Статистика и баланс очищены</b>")
             except Exception as e:
                 if config.CONSOLE_LOG:
@@ -584,33 +580,33 @@ class TelegramController:
         try:
             if callback_data == "close_all":
                 # Получаем тикеры
-                if hasattr(self.bot, 'exchange'):
+                if hasattr(self.bot, "exchange"):
                     tickers = await self.bot.exchange.fetch_tickers()
                 else:
-                    tickers = getattr(self.bot, 'current_tickers', {})
+                    tickers = getattr(self.bot, "current_tickers", {})
                 await self.bot.executor.force_close_all(tickers, reason="tg_close_all")
                 await self.send("⚠️ Все позиции закрыты по команде")
                 return
-            
+
             if callback_data.startswith("close_"):
                 symbol = callback_data.replace("close_", "").upper()
                 # Получаем тикеры
-                if hasattr(self.bot, 'exchange'):
+                if hasattr(self.bot, "exchange"):
                     tickers = await self.bot.exchange.fetch_tickers()
                 else:
-                    tickers = getattr(self.bot, 'current_tickers', {})
+                    tickers = getattr(self.bot, "current_tickers", {})
                 ok = await self.bot.executor.force_close_symbol(symbol, tickers, reason="tg_close_one")
                 if ok:
                     await self.send(f"✅ Позиция {symbol} закрыта")
                 else:
                     await self.send(f"❌ Позиция {symbol} не найдена или нет цены")
                 return
-            
+
             if callback_data == "show_positions":
                 # Показать позиции (вызываем команду /positions)
                 await self.handle_command("/positions")
                 return
-            
+
             if callback_data == "show_stats":
                 # Показать статистику (вызываем команду /stats)
                 await self.handle_command("/stats")
@@ -619,18 +615,14 @@ class TelegramController:
             if config.CONSOLE_LOG:
                 print(f"{Fore.YELLOW}⚠️ TG callback error: {e}{Style.RESET_ALL}")
             await self.send(f"❌ Ошибка: {str(e)}")
-    
+
     async def answer_callback_query(self, callback_query_id: str, text: str = ""):
         """Ответить на callback query."""
         if not self.token:
             return
         try:
-            payload = {
-                "callback_query_id": callback_query_id,
-                "text": text,
-                "show_alert": False
-            }
-            async with self.session.post(f"{self.base_url}/answerCallbackQuery", json=payload) as resp:
+            payload = {"callback_query_id": callback_query_id, "text": text, "show_alert": False}
+            async with self.session.post(f"{self.base_url}/answerCallbackQuery", json=payload):
                 pass
         except Exception:
             pass
@@ -642,26 +634,21 @@ class TelegramController:
         async with aiohttp.ClientSession() as session:
             self.session = session
             await self.send(
-                "🤖 Контроллер онлайн. Используйте /start /stop /status /positions /stats /help",
-                keyboard=True
+                "🤖 Контроллер онлайн. Используйте /start /stop /status /positions /stats /help", keyboard=True
             )
             while True:
                 try:
                     params = {"timeout": 20, "allowed_updates": ["message", "callback_query"]}
                     if self.offset is not None:
                         params["offset"] = self.offset
-                    async with session.get(
-                        f"{self.base_url}/getUpdates",
-                        params=params,
-                        timeout=25
-                    ) as resp:
+                    async with session.get(f"{self.base_url}/getUpdates", params=params, timeout=25) as resp:
                         if resp.status != 200:
                             await asyncio.sleep(1)
                             continue
                         data = await resp.json()
                         for upd in data.get("result", []):
                             self.offset = upd["update_id"] + 1
-                            
+
                             # Обработка callback_query (inline кнопки)
                             callback = upd.get("callback_query")
                             if callback:
@@ -671,24 +658,23 @@ class TelegramController:
                                 callback_data = callback.get("data")
                                 callback_id = callback.get("id")
                                 message_id = callback.get("message", {}).get("message_id")
-                                
+
                                 if callback_data:
                                     await self.answer_callback_query(callback_id, "Обработка...")
                                     await self.handle_callback(callback_data, message_id)
                                 continue
-                            
+
                             # Обработка обычных сообщений
                             msg = upd.get("message") or {}
-                            if not msg: 
+                            if not msg:
                                 continue
-                            if self.chat_id and str(msg.get("chat", {}).get("id")) != str(self.chat_id): 
+                            if self.chat_id and str(msg.get("chat", {}).get("id")) != str(self.chat_id):
                                 continue
                             text = msg.get("text")
-                            if not text: 
+                            if not text:
                                 continue
                             await self.handle_command(text)
                 except Exception as e:
                     if config.CONSOLE_LOG:
                         print(f"{Fore.YELLOW}⚠️ TG controller error: {e}{Style.RESET_ALL}")
                 await asyncio.sleep(1)
-

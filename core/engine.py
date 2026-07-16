@@ -4,7 +4,7 @@ Main Event Loop - главный движок бота с поддержкой R
 
 import asyncio
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import ccxt.async_support as ccxt
 from colorama import Fore, Style
@@ -71,6 +71,10 @@ class TradingEngine:
 
         # Использовать WebSocket или REST
         self.use_websocket = getattr(config, "USE_WEBSOCKET", False)
+
+        # Время старта сессии (UTC ISO) — статистика в Telegram считается только
+        # по сделкам/сигналам этой сессии, чтобы после рестарта был "чистый лист".
+        self.session_start = datetime.now(timezone.utc).isoformat()
 
         # Strategy Router (инициализируется после WebSocket компонентов)
         self.strategy_router = None

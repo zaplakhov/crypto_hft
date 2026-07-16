@@ -119,7 +119,10 @@ MAX_TOTAL_RISK_PCT = 0.1  # суммарный риск по всем позиц
 TRADING_FEE_RATE = 0.00055  # базовая спот-комиссия Bybit taker 0.055% (учёт в paper)
 TAKER_FEE_RATE = TRADING_FEE_RATE  # alias для совместимости
 SLIPPAGE_PCT = 0.02  # симуляция проскальзывания в %, каждая сторона
-RESET_STATS_ON_START = env_flag("RESET_STATS_ON_START", False)  # очищать статистику сигналов/сделок при запуске
+RESET_STATS_ON_START = env_flag("RESET_STATS_ON_START", False)  # полный сброс сигналов И сделок при запуске
+CLEAR_SIGNALS_ON_START = env_flag(
+    "CLEAR_SIGNALS_ON_START", True
+)  # чистить только сигналы при запуске (сделки сохраняем для анализа); игнорируется если RESET_STATS_ON_START=1
 USE_POSTGRES = env_flag("USE_POSTGRES", False)  # переключиться на PostgreSQL вместо SQLite
 PG_DSN = os.getenv("PG_DSN")  # опционально явный DSN: postgres://user:pass@host:port/db
 PG_HOST = os.getenv("PG_HOST", "localhost")
